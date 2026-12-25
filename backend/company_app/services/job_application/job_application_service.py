@@ -25,6 +25,9 @@ from admin_app.services.notification.notification_service import (
     AdminNotificationService,
 )
 
+from django.core.mail import send_mail
+from django.conf import settings
+
 
 
 class JobApplicationService:
@@ -187,6 +190,8 @@ class JobApplicationService:
                     job=job,
                     submitted_resume=candidate.resume,
                 )
+
+
 
         except IntegrityError:
             raise ValidationError(

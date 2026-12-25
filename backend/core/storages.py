@@ -3,7 +3,15 @@ from cloudinary_storage.storage import (
 )
 
 
-class AudioCloudinaryStorage(MediaCloudinaryStorage):
+class RawCloudinaryStorage(MediaCloudinaryStorage):
 
     def _get_resource_type(self, name):
         return "raw"
+
+
+class OfferLetterCloudinaryStorage(RawCloudinaryStorage):
+    pass
+
+
+class AudioCloudinaryStorage(RawCloudinaryStorage):
+    pass

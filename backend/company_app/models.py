@@ -1,5 +1,7 @@
 from django.db import models
+from datetime import timedelta
 
+from core.storages import OfferLetterCloudinaryStorage
 from users.models import User
 
 
@@ -309,6 +311,13 @@ class AIInterview(models.Model):
         MISSED = "MISSED", "Missed"
         CANCELLED = "CANCELLED", "Cancelled"
 
+    class QuestionGenerationStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        QUEUED = "QUEUED", "Queued"
+        RUNNING = "RUNNING", "Running"
+        FAILED = "FAILED", "Failed"
+        COMPLETED = "COMPLETED", "Completed"
+
     application = models.OneToOneField(
         JobApplication,
         on_delete=models.CASCADE,
@@ -325,6 +334,17 @@ class AIInterview(models.Model):
         max_length=20,
         choices=InterviewStatus.choices,
         default=InterviewStatus.SCHEDULED,
+    )
+
+    question_generation_status = models.CharField(
+        max_length=20,
+        choices=QuestionGenerationStatus.choices,
+        default=QuestionGenerationStatus.PENDING,
+    )
+
+    question_generation_updated_at = models.DateTimeField(
+        null=True,
+        blank=True,
     )
 
     started_at = models.DateTimeField(
@@ -436,10 +456,15 @@ class HRInterview(models.Model):
 
     class InterviewStatus(models.TextChoices):
         SCHEDULED = "SCHEDULED", "Scheduled"
+        IN_PROGRESS = "IN_PROGRESS", "In Progress"
         COMPLETED = "COMPLETED", "Completed"
         CANCELLED = "CANCELLED", "Cancelled"
         MISSED = "MISSED", "Missed"
         HR_NO_SHOW = "HR_NO_SHOW", "HR No Show"
+
+    class DisconnectParticipant(models.TextChoices):
+        CANDIDATE = "candidate", "Candidate"
+        COMPANY = "company", "Company"
 
     class ReportStatus(models.TextChoices):
         PENDING = "PENDING", "Pending"
@@ -457,9 +482,18 @@ class HRInterview(models.Model):
 
     scheduled_at = models.DateTimeField()
 
+    session_id = models.UUIDField(
+        null=True,
+        blank=True,
+    )
+
     duration = models.PositiveIntegerField(
         help_text="Interview duration in minutes"
     )
+
+    @property
+    def scheduled_end_at(self):
+        return self.scheduled_at + timedelta(minutes=self.duration)
 
     status = models.CharField(
         max_length=20,
@@ -497,6 +531,57 @@ class HRInterview(models.Model):
         blank=True,
     )
 
+    disconnect_participant = models.CharField(
+        max_length=16,
+        choices=DisconnectParticipant.choices,
+        null=True,
+        blank=True,
+    )
+    disconnect_started_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    disconnect_deadline = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    disconnect_grace_expired_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    candidate_disconnect_started_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    candidate_disconnect_deadline = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    candidate_disconnect_grace_expired_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    company_disconnect_started_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    company_disconnect_deadline = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    company_disconnect_grace_expired_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    candidate_leave_granted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    company_leave_granted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
     contact_company_email_sent_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -517,6 +602,16 @@ class HRInterview(models.Model):
     )
 
     feedback = models.TextField(
+        blank=True,
+        null=True,
+    )
+
+    strengths = models.TextField(
+        blank=True,
+        null=True,
+    )
+
+    areas_for_improvement = models.TextField(
         blank=True,
         null=True,
     )
@@ -595,5 +690,122 @@ class HRInterview(models.Model):
     def __str__(self):
         return f"HR Interview - Application {self.application_id}"
 
+class OfferLetter(models.Model):
+
+    class OfferStatus(models.TextChoices):
+        DRAFT = "DRAFT", "Draft"
+        SENT = "SENT", "Sent"
+        ACCEPTED = "ACCEPTED", "Accepted"
+        DECLINED = "DECLINED", "Declined"
+        EXPIRED = "EXPIRED", "Expired"
+
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.CASCADE,
+        related_name="offer_letters",
+    )
+    candidate = models.ForeignKey(
+        "candidate_app.CandidateProfile",
+        on_delete=models.CASCADE,
+        related_name="offer_letters",
+    )
+    job = models.ForeignKey(
+        Job,
+        on_delete=models.CASCADE,
+        related_name="offer_letters",
+    )
+    application = models.OneToOneField(
+        JobApplication,
+        on_delete=models.CASCADE,
+        related_name="offer_letter",
+    )
+    salary_ctc = models.DecimalField(max_digits=12, decimal_places=2)
+    salary_currency = models.CharField(max_length=3, default="INR")
+    employment_type = models.CharField(
+        max_length=20,
+        choices=Job.EmploymentType.choices,
+    )
+    joining_date = models.DateField()
+    work_location = models.CharField(max_length=255)
+    department = models.CharField(max_length=255, blank=True, default="")
+    probation_period_months = models.PositiveSmallIntegerField(default=0)
+    working_hours_per_week = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+    )
+    offer_expiry_date = models.DateField()
+    terms_and_conditions = models.TextField()
+    authorized_signatory_name = models.CharField(max_length=255)
+    authorized_signatory_designation = models.CharField(max_length=255)
+    authorized_signatory_email = models.EmailField(blank=True, default="")
+    generated_pdf = models.FileField(
+        storage=OfferLetterCloudinaryStorage(),
+        upload_to="offer_letters/",
+        blank=True,
+        null=True,
+    )
+    generated_pdf_checksum = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+    )
+    status = models.CharField(
+        max_length=10,
+        choices=OfferStatus.choices,
+        default=OfferStatus.DRAFT,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    sent_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(salary_ctc__gt=0),
+                name="offer_letter_salary_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(working_hours_per_week__gt=0),
+                name="offer_letter_hours_positive",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Offer Letter - Application {self.application_id}"
+
+
+class OfferEmailDelivery(models.Model):
+
+    class DeliveryStatus(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        PREPARING = "PREPARING", "Preparing"
+        SENDING = "SENDING", "Sending"
+        FAILED = "FAILED", "Failed"
+        UNKNOWN = "UNKNOWN", "Needs delivery verification"
+        DELIVERED = "DELIVERED", "Delivered"
+
+    offer = models.OneToOneField(
+        OfferLetter,
+        on_delete=models.CASCADE,
+        related_name="email_delivery",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=DeliveryStatus.choices,
+        default=DeliveryStatus.PENDING,
+    )
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    failure_message = models.CharField(max_length=255, blank=True, default="")
+    request_id = models.CharField(max_length=36, blank=True, default="")
+    last_attempt_at = models.DateTimeField(blank=True, null=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Offer email delivery - Offer {self.offer_id}"
 
 

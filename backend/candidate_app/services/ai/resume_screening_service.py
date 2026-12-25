@@ -1,8 +1,10 @@
 import base64
 import json
+import logging
 import os
 
 from google import genai
+from django.db import transaction
 from rest_framework.exceptions import NotFound
 
 from candidate_app.models import Notification
@@ -15,6 +17,18 @@ from candidate_app.services.ai.ai_interview_service import (
 from candidate_app.services.notification.notification_service import (
     NotificationService,
 )
+from company_app.models import JobApplication
+from subscription_app.services.subscription.ai_credit_service import (
+    AICreditLimitExceeded,
+    AICreditService,
+)
+from subscription_app.services.subscription.subscription_service import (
+    SubscriptionEntitlementRequired,
+    SubscriptionService,
+)
+
+
+logger = logging.getLogger(__name__)
 
 
 class ResumeScreeningService:
@@ -32,6 +46,28 @@ class ResumeScreeningService:
 
     @staticmethod
     def screen_resume(application):
+        existing_screening = (
+            ResumeScreeningRepository.get_screening_by_application(
+                application
+            )
+        )
+        if existing_screening:
+            return existing_screening
+
+        if not SubscriptionService.has_valid_subscription_for_company(
+            application.job.company_id
+        ):
+            ResumeScreeningRepository.mark_screening_not_processed(
+                application
+            )
+            return None
+
+        AICreditService.require_available(
+            application.job.company_id,
+            AICreditService.Operation.RESUME_SCREENING,
+            application.pk,
+        )
+
         client = ResumeScreeningService.get_client()
 
         job = application.job
@@ -178,17 +214,36 @@ class ResumeScreeningService:
                 "Gemini returned an invalid JSON response."
             )
 
-        screening = ResumeScreeningRepository.create_screening(
-            application=application,
-            overall_score=screening_result["overall_score"],
-            skills_score=screening_result["skills_score"],
-            experience_score=screening_result["experience_score"],
-            education_score=screening_result["education_score"],
-            recommendation=screening_result["recommendation"],
-            summary=screening_result["summary"],
-            strengths=screening_result["strengths"],
-            gaps=screening_result["gaps"],
-        )
+        with transaction.atomic():
+            locked_application = (
+                JobApplication.objects
+                .select_for_update()
+                .get(pk=application.pk)
+            )
+            existing_screening = (
+                ResumeScreeningRepository.get_screening_by_application(
+                    locked_application
+                )
+            )
+            if existing_screening:
+                return existing_screening
+
+            AICreditService.consume(
+                application.job.company_id,
+                AICreditService.Operation.RESUME_SCREENING,
+                application.pk,
+            )
+            screening = ResumeScreeningRepository.create_screening(
+                application=locked_application,
+                overall_score=screening_result["overall_score"],
+                skills_score=screening_result["skills_score"],
+                experience_score=screening_result["experience_score"],
+                education_score=screening_result["education_score"],
+                recommendation=screening_result["recommendation"],
+                summary=screening_result["summary"],
+                strengths=screening_result["strengths"],
+                gaps=screening_result["gaps"],
+            )
 
         # =====================================================
         # COMPANY - RESUME SCREENING COMPLETED
@@ -251,9 +306,17 @@ class ResumeScreeningService:
             )
 
             # Automatically schedule AI interview
-            AIInterviewService.schedule_interview(
-                application
-            )
+            try:
+                AIInterviewService.schedule_interview(application)
+            except SubscriptionEntitlementRequired:
+                return screening
+            except AICreditLimitExceeded:
+                logger.warning(
+                    "AI interview scheduling was blocked because company "
+                    "%s has no available AI credits.",
+                    application.job.company_id,
+                )
+                return screening
 
         # =====================================================
         # REJECTED

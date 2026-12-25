@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import AIInterviewer from "../../../components/candidate/ai-interview/AIInterviewer";
+import CandidateDashboardHeader from "../../../components/candidate/dashboard/CandidateDashboardHeader";
 
 
 
@@ -603,16 +604,18 @@ const handleConfirmCompleteInterview = async () => {
 
   if (questionsLoading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-950 text-white">
-        <div className="text-center">
-          <p className="text-lg font-semibold">
-            Loading interview questions...
-          </p>
-
-          <p className="mt-2 text-sm text-slate-400">
-            Preparing your AI technical interview.
-          </p>
-        </div>
+      <div className="flex h-screen flex-col bg-slate-950 text-white">
+        <CandidateDashboardHeader subtitle="AI Technical Interview" />
+        <main className="flex flex-1 items-center justify-center px-6">
+          <div className="text-center">
+            <p className="text-lg font-semibold">
+              Loading interview questions...
+            </p>
+            <p className="mt-2 text-sm text-slate-400">
+              Preparing your AI technical interview.
+            </p>
+          </div>
+        </main>
       </div>
     );
   }
@@ -623,16 +626,18 @@ const handleConfirmCompleteInterview = async () => {
 
   if (questionsError) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-950 px-6 text-white">
-        <div className="max-w-md text-center">
-          <p className="text-lg font-semibold text-red-400">
-            Unable to load interview questions
-          </p>
-
-          <p className="mt-2 text-sm text-slate-400">
-            {questionsError}
-          </p>
-        </div>
+      <div className="flex h-screen flex-col bg-slate-950 text-white">
+        <CandidateDashboardHeader subtitle="AI Technical Interview" />
+        <main className="flex flex-1 items-center justify-center px-6">
+          <div className="max-w-md text-center">
+            <p className="text-lg font-semibold text-red-400">
+              Unable to load interview questions
+            </p>
+            <p className="mt-2 text-sm text-slate-400">
+              {questionsError}
+            </p>
+          </div>
+        </main>
       </div>
     );
   }
@@ -643,16 +648,18 @@ const handleConfirmCompleteInterview = async () => {
 
   if (!currentQuestion) {
     return (
-      <div className="flex h-screen items-center justify-center bg-slate-950 px-6 text-white">
-        <div className="text-center">
-          <p className="text-lg font-semibold">
-            No interview questions found.
-          </p>
-
-          <p className="mt-2 text-sm text-slate-400">
-            Please try opening the interview again.
-          </p>
-        </div>
+      <div className="flex h-screen flex-col bg-slate-950 text-white">
+        <CandidateDashboardHeader subtitle="AI Technical Interview" />
+        <main className="flex flex-1 items-center justify-center px-6">
+          <div className="text-center">
+            <p className="text-lg font-semibold">
+              No interview questions found.
+            </p>
+            <p className="mt-2 text-sm text-slate-400">
+              Please try opening the interview again.
+            </p>
+          </div>
+        </main>
       </div>
     );
   }
@@ -706,27 +713,10 @@ const handleConfirmCompleteInterview = async () => {
           TOP BAR
       ====================================================== */}
 
-      <header className="flex h-16 shrink-0 items-center justify-between border-b border-slate-800 bg-slate-950 px-6">
-
-        <div className="flex items-center gap-3">
-
-          <div className="text-2xl font-extrabold tracking-tight">
-            Hire
-            <span className="text-blue-500">
-              Flow
-            </span>
-          </div>
-
-          <div className="hidden h-5 w-px bg-slate-700 sm:block" />
-
-          <span className="hidden text-sm font-medium text-slate-400 sm:block">
-            AI Technical Interview
-          </span>
-
-        </div>
-
-        <div className="flex items-center gap-5">
-
+      <CandidateDashboardHeader
+        subtitle="AI Technical Interview"
+        rightAccessory={
+          <div className="flex items-center gap-3 sm:gap-5">
           <div className="hidden items-center gap-2 sm:flex">
             <span className="relative flex h-2.5 w-2.5">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-blue-400 opacity-75" />
@@ -734,7 +724,7 @@ const handleConfirmCompleteInterview = async () => {
               <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-blue-500" />
             </span>
 
-            <span className="text-xs font-semibold text-blue-400">
+            <span className="text-xs font-semibold text-blue-600">
               LIVE
             </span>
           </div>
@@ -746,15 +736,15 @@ const handleConfirmCompleteInterview = async () => {
               {formatTime(timeLeft)}
             </span>
           </div>
-
-        </div>
-      </header>
+          </div>
+        }
+      />
 
       {/* ======================================================
           MAIN WORKSPACE
       ====================================================== */}
 
-      <main className="flex h-[calc(100vh-64px)] min-h-0 flex-col overflow-hidden lg:flex-row">
+      <main className="flex h-[calc(100vh-76px)] min-h-0 flex-col overflow-hidden lg:flex-row">
 
         {/* ====================================================
             LEFT - AI INTERVIEWER

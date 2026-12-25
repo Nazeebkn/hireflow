@@ -345,6 +345,14 @@ class Notification(models.Model):
             "HR Interview Cancelled",
         )
 
+        HR_INTERVIEW_REPORT_READY = (
+            "HR_INTERVIEW_REPORT_READY",
+            "HR Interview Report Ready",
+        )
+        OFFER_LETTER_RECEIVED = (
+            "OFFER_LETTER_RECEIVED",
+            "Offer Letter Received",
+        )
 
         # Company notifications
         NEW_CANDIDATE_APPLIED = (
@@ -370,6 +378,14 @@ class Notification(models.Model):
         CANDIDATE_REJECTED = (
             "CANDIDATE_REJECTED",
             "Candidate Rejected",
+        )
+        COMPANY_SUBSCRIPTION_EXPIRY_REMINDER = (
+            "COMPANY_SUBSCRIPTION_EXPIRY_REMINDER",
+            "Company Subscription Expiry Reminder",
+        )
+        COMPANY_SUBSCRIPTION_EXPIRED = (
+            "COMPANY_SUBSCRIPTION_EXPIRED",
+            "Company Subscription Expired",
         )
       # Admin notifications
 
@@ -406,6 +422,8 @@ class Notification(models.Model):
     title = models.CharField(max_length=255)
 
     message = models.TextField()
+
+    action_url = models.CharField(max_length=500, blank=True, default="")
 
     is_read = models.BooleanField(default=False)
 

@@ -45,8 +45,46 @@ from admin_app.views.notification.notification_views import (
     AdminNotificationClearAllAPIView,
 )
 
+from admin_app.views.admin.payment_history_view import (
+    AdminPaymentHistoryAPIView,
+    AdminPaymentInvoiceAPIView,
+)
+
+from admin_app.views.admin.all_company_subscriptions_view import (
+    AdminAllCompanySubscriptionsAPIView,
+    AdminSubscriptionStatusAPIView,
+)
+
+from admin_app.views.admin.subscription_analytics_view import (
+    AdminSubscriptionAnalyticsAPIView,
+)
 
 urlpatterns = [
+    path(
+        "subscriptions/analytics/",
+        AdminSubscriptionAnalyticsAPIView.as_view(),
+        name="admin-subscription-analytics",
+    ),
+    path(
+        "subscriptions/all-company/",
+        AdminAllCompanySubscriptionsAPIView.as_view(),
+        name="admin-all-company-subscriptions",
+    ),
+    path(
+        "subscriptions/<int:subscription_id>/status/",
+        AdminSubscriptionStatusAPIView.as_view(),
+        name="admin-subscription-status",
+    ),
+    path(
+        "payments/history/",
+        AdminPaymentHistoryAPIView.as_view(),
+        name="admin-payment-history",
+    ),
+    path(
+        "payments/<int:payment_id>/invoice/",
+        AdminPaymentInvoiceAPIView.as_view(),
+        name="admin-payment-invoice",
+    ),
 
     # =====================================================
     # COMPANIES

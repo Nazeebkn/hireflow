@@ -14,9 +14,11 @@ import {
 
 import CandidateDashboardLayout from "../../../components/candidate/dashboard/CandidateDashboardLayout";
 import ProfileInformationDrawer from "../../../components/candidate/settings/ProfileInformationDrawer";
+import AccountSecurityDrawer from "../../../components/candidate/settings/AccountSecurityDrawer";
 
 function CandidateSettings() {
   const [isProfileDrawerOpen, setIsProfileDrawerOpen] = useState(false);
+  const [isSecurityDrawerOpen, setIsSecurityDrawerOpen] = useState(false);
 
   const settingsCards = [
     {
@@ -28,45 +30,48 @@ function CandidateSettings() {
     {
       title: "Account Security",
       description:
-        "Manage your password and keep your account secure.",
+        "Manage your account email and keep your account secure.",
       icon: ShieldCheck,
     },
-    {
-      title: "Notification Preferences",
-      description:
-        "Choose which notifications and updates you want to receive.",
-      icon: Bell,
-    },
-    {
-      title: "Appearance",
-      description:
-        "Customize the appearance and display preferences of your account.",
-      icon: Palette,
-    },
-    {
-      title: "Privacy",
-      description:
-        "Control how your profile and information are visible to employers.",
-      icon: LockKeyhole,
-    },
-    {
-      title: "Login Sessions",
-      description:
-        "View and manage the devices and sessions connected to your account.",
-      icon: MonitorSmartphone,
-    },
-    {
-      title: "Danger Zone",
-      description:
-        "Manage account deletion and other irreversible account actions.",
-      icon: Trash2,
-      danger: true,
-    },
+    // {
+    //   title: "Notification Preferences",
+    //   description:
+    //     "Choose which notifications and updates you want to receive.",
+    //   icon: Bell,
+    // },
+    // {
+    //   title: "Appearance",
+    //   description:
+    //     "Customize the appearance and display preferences of your account.",
+    //   icon: Palette,
+    // },
+    // {
+    //   title: "Privacy",
+    //   description:
+    //     "Control how your profile and information are visible to employers.",
+    //   icon: LockKeyhole,
+    // },
+    // {
+    //   title: "Login Sessiosns",
+    //   description:
+    //     "View and manage the devices and sessions connected to your account.",
+    //   icon: MonitorSmartphone,
+    // },
+    // {
+    //   title: "Danger Zone",
+    //   description:
+    //     "Manage account deletion and other irreversible account actions.",
+    //   icon: Trash2,
+    //   danger: true,
+    // },
   ];
 
   const handleSettingClick = (title) => {
     if (title === "Profile Information") {
       setIsProfileDrawerOpen(true);
+    }
+    if (title === "Account Security") {
+      setIsSecurityDrawerOpen(true);
     }
   };
 
@@ -247,6 +252,12 @@ function CandidateSettings() {
         isOpen={isProfileDrawerOpen}
         onClose={() => setIsProfileDrawerOpen(false)}
       />
+      {isSecurityDrawerOpen && (
+        <AccountSecurityDrawer
+          isOpen={isSecurityDrawerOpen}
+          onClose={() => setIsSecurityDrawerOpen(false)}
+        />
+      )}
     </CandidateDashboardLayout>
   );
 }

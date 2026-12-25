@@ -1,13 +1,56 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { Building2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import DashboardSidebar from "./DashboardSidebar";
 
 import CompanyNotificationPanel from "../notification/CompanyNotificationPanel";
 
-import {
-  getCompanyUnreadNotificationCount,
-} from "../../../services/company/companyNotificationService";
+import { useNotificationSocket } from "../../notifications/NotificationSocketContext";
+
+function CompanyProfileAvatar({ companyProfile }) {
+  const [failedLogo, setFailedLogo] = useState(null);
+  const logoUrl =
+    typeof companyProfile?.company_logo === "string"
+      ? companyProfile.company_logo.trim()
+      : "";
+  const companyName =
+    typeof companyProfile?.company_name === "string"
+      ? companyProfile.company_name.trim()
+      : "";
+  const initials = companyName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("");
+
+  return (
+    <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-background">
+      {logoUrl && failedLogo !== logoUrl ? (
+        <img
+          src={logoUrl}
+          alt={companyName ? `${companyName} logo` : "Company logo"}
+          className="h-full w-full object-cover"
+          onError={() => setFailedLogo(logoUrl)}
+        />
+      ) : initials ? (
+        <span
+          aria-hidden="true"
+          className="text-sm font-semibold text-primary"
+        >
+          {initials}
+        </span>
+      ) : (
+        <Building2
+          aria-hidden="true"
+          size={18}
+          className="text-text-secondary"
+        />
+      )}
+    </div>
+  );
+}
 
 function CompanyDashboardLayout({
   children,
@@ -21,30 +64,9 @@ function CompanyDashboardLayout({
   const [isNotificationOpen, setIsNotificationOpen] =
     useState(false);
 
-  const [unreadNotificationCount, setUnreadNotificationCount] =
-    useState(0);
+  const { unreadCount, changeUnreadCount } = useNotificationSocket();
 
   const navigate = useNavigate();
-
-  useEffect(() => {
-    const fetchUnreadNotificationCount = async () => {
-      try {
-        const data =
-          await getCompanyUnreadNotificationCount();
-
-        setUnreadNotificationCount(
-          data?.unread_count || 0
-        );
-      } catch (error) {
-        console.error(
-          "Failed to fetch company unread notification count:",
-          error
-        );
-      }
-    };
-
-    fetchUnreadNotificationCount();
-  }, []);
 
   const handleSettingsClick = () => {
     setIsAccountMenuOpen(false);
@@ -205,11 +227,11 @@ function CompanyDashboardLayout({
                   />
                 </svg>
 
-                {unreadNotificationCount > 0 && (
+                {unreadCount > 0 && (
                   <span className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-error px-1 text-[10px] font-semibold text-white">
-                    {unreadNotificationCount > 99
+                    {unreadCount > 99
                       ? "99+"
-                      : unreadNotificationCount}
+                      : unreadCount}
                   </span>
                 )}
               </button>
@@ -220,15 +242,7 @@ function CompanyDashboardLayout({
                   onClose={() =>
                     setIsNotificationOpen(false)
                   }
-                  onUnreadCountChange={(change) =>
-                    setUnreadNotificationCount(
-                      (previous) =>
-                        Math.max(
-                          0,
-                          previous + change
-                        )
-                    )
-                  }
+                  onUnreadCountChange={changeUnreadCount}
                 />
               )}
             </div>
@@ -245,17 +259,7 @@ function CompanyDashboardLayout({
                 className="flex items-center gap-3 rounded-xl border border-border bg-surface px-3 py-2 transition hover:bg-background"
               >
                 {/* Company Logo */}
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-background">
-                  {companyProfile?.company_logo ? (
-                    <img
-                      src={companyProfile.company_logo}
-                      alt="Company logo"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="h-full w-full bg-background" />
-                  )}
-                </div>
+                <CompanyProfileAvatar companyProfile={companyProfile} />
 
                 {/* Company Name */}
                 <div className="text-left">

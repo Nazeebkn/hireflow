@@ -10,6 +10,12 @@ from candidate_app.models import Notification
 from admin_app.services.notification.notification_service import (
     AdminNotificationService,
 )
+from subscription_app.services.subscription.subscription_service import (
+    SubscriptionService,
+)
+from subscription_app.services.subscription.subscription_usage_service import (
+    SubscriptionUsageService,
+)
 
 class JobService:
 
@@ -50,6 +56,8 @@ class JobService:
             raise ValidationError(
                 "Only approved companies can create job vacancies."
             )
+
+        SubscriptionService.require_subscription_entitlement(company.pk)
 
         questions = validated_data.pop("questions", [])
 
@@ -105,6 +113,7 @@ class JobService:
     
 
     @staticmethod
+    @transaction.atomic
     def publish_job(user, job):
 
         if job.company.user != user:
@@ -117,10 +126,40 @@ class JobService:
                 "Only draft jobs can be published."
             )
 
-        job.status = job.JobStatus.PUBLISHED
-        job.published_at = timezone.now()
+        subscription = (
+            SubscriptionService.require_subscription_entitlement_for_update(
+                job.company_id
+            )
+        )
+        locked_job = JobRepository.get_job_by_id_for_update(job.pk)
+        if locked_job is None or locked_job.company.user != user:
+            raise ValidationError(
+                "You are not authorized to publish this job."
+            )
+        if locked_job.status != locked_job.JobStatus.DRAFT:
+            raise ValidationError(
+                "Only draft jobs can be published."
+            )
 
-        job.save(
+        published_count = (
+            JobRepository.count_published_jobs_for_company(
+                locked_job.company_id
+            )
+        )
+        if (
+            subscription.active_job_limit is None
+            or published_count >= subscription.active_job_limit
+        ):
+            raise ValidationError(
+                "The subscription's active job limit could not be verified "
+                "or has been reached."
+            )
+        SubscriptionUsageService.record_publication(subscription)
+
+        locked_job.status = locked_job.JobStatus.PUBLISHED
+        locked_job.published_at = timezone.now()
+
+        locked_job.save(
             update_fields=[
                 "status",
                 "published_at",
@@ -128,7 +167,72 @@ class JobService:
             ]
         )
 
-        return job
+        return locked_job
+
+    @staticmethod
+    @transaction.atomic
+    def republish_closed_job(user, job):
+        if job.company.user != user:
+            raise ValidationError(
+                "You are not authorized to republish this job."
+            )
+
+        if job.status != job.JobStatus.CLOSED:
+            raise ValidationError(
+                "Only closed jobs can be republished."
+            )
+
+        subscription = (
+            SubscriptionService.require_subscription_entitlement_for_update(
+                job.company_id
+            )
+        )
+
+        locked_job = JobRepository.get_job_by_id_for_update(job.pk)
+        if locked_job is None:
+            raise ValidationError("Job not found.")
+
+        if (
+            locked_job.company_id != job.company_id
+            or locked_job.company.user != user
+        ):
+            raise ValidationError(
+                "You are not authorized to republish this job."
+            )
+
+        if locked_job.status != locked_job.JobStatus.CLOSED:
+            raise ValidationError(
+                "Only closed jobs can be republished."
+            )
+
+        published_count = (
+            JobRepository.count_published_jobs_for_company(
+                locked_job.company_id
+            )
+        )
+        if (
+            subscription.active_job_limit is None
+            or published_count >= subscription.active_job_limit
+        ):
+            raise ValidationError(
+                "The subscription's active job limit could not be verified "
+                "or has been reached."
+            )
+        SubscriptionUsageService.record_publication(subscription)
+
+        locked_job.status = locked_job.JobStatus.PUBLISHED
+        locked_job.published_at = timezone.now()
+        locked_job.closed_at = None
+        locked_job.save(
+            update_fields=[
+                "status",
+                "published_at",
+                "closed_at",
+                "updated_at",
+            ]
+        )
+
+        return locked_job
 
     @staticmethod
     def close_job(user, job):

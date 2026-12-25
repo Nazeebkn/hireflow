@@ -1,4 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   useLocation,
   useNavigate,
@@ -17,6 +22,7 @@ import {
   GraduationCap,
   MapPin,
   MoreHorizontal,
+  RotateCcw,
   Users,
   X,
   XCircle,
@@ -25,6 +31,10 @@ import {
 import CompanyDashboardLayout from "../../components/company/dashboard/CompanyDashboardLayout";
 
 import { getCompanyProfile } from "../../services/company/companyService";
+import {
+  getCompanySubscriptionAccess,
+  getCompanySubscriptionAccessMessage,
+} from "../../services/company/subscriptionService";
 
 import { getJobApplications } from "../../services/company/jobApplicationService";
 
@@ -32,6 +42,7 @@ import {
   closeJob,
   getCompanyJobs,
   publishJob,
+  republishClosedJob,
 } from "../../services/company/jobService";
 
 import JobStatusBadge from "../../components/company/jobs/JobStatusBadge";
@@ -292,6 +303,7 @@ function SuccessToast({ message }) {
 function ConfirmationModal({
   open,
   type,
+  jobTitle,
   loading,
   onCancel,
   onConfirm,
@@ -301,26 +313,42 @@ function ConfirmationModal({
   }
 
   const isPublish = type === "publish";
+  const isRepublish = type === "republish";
 
   const Icon = isPublish
     ? CheckCircle2
-    : XCircle;
+    : isRepublish
+      ? RotateCcw
+      : XCircle;
 
   const title = isPublish
     ? "Publish Job?"
-    : "Close Job?";
+    : isRepublish
+      ? "Republish Job?"
+      : "Close Job?";
 
   const message = isPublish
     ? "Are you sure you want to publish this job? Candidates will be able to view and apply for this position."
-    : "Are you sure you want to close this job? Once closed, candidates will no longer be able to apply for this position.";
+    : isRepublish
+      ? `Are you sure you want to republish "${jobTitle}"? This job will become visible to candidates again, and eligible candidates can apply.`
+      : "Are you sure you want to close this job? Once closed, candidates will no longer be able to apply for this position.";
 
   const confirmLabel = isPublish
     ? loading
       ? "Publishing..."
       : "Publish Job"
-    : loading
-      ? "Closing..."
-      : "Close Job";
+    : isRepublish
+      ? loading
+        ? "Republishing..."
+        : "Confirm Republish"
+      : loading
+        ? "Closing..."
+        : "Close Job";
+
+  const confirmButtonClassName =
+    isPublish || isRepublish
+      ? "bg-emerald-600 hover:bg-emerald-700"
+      : "bg-rose-600 hover:bg-rose-700";
 
   return (
     <div
@@ -346,7 +374,7 @@ function ConfirmationModal({
 
             <div
               className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${
-                isPublish
+                isPublish || isRepublish
                   ? "bg-emerald-100 text-emerald-600"
                   : "bg-rose-100 text-rose-600"
               }`}
@@ -396,11 +424,7 @@ function ConfirmationModal({
               type="button"
               onClick={onConfirm}
               disabled={loading}
-              className={`rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${
-                isPublish
-                  ? "bg-emerald-600 hover:bg-emerald-700"
-                  : "bg-rose-600 hover:bg-rose-700"
-              }`}
+              className={`rounded-lg px-4 py-2.5 text-sm font-semibold text-white transition disabled:cursor-not-allowed disabled:opacity-60 ${confirmButtonClassName}`}
             >
               {confirmLabel}
             </button>
@@ -428,6 +452,11 @@ function JobDetails() {
   const [companyProfile, setCompanyProfile] =
     useState(null);
 
+  const [subscriptionAccess, setSubscriptionAccess] = useState({
+    eligible: false,
+    status: "LOADING",
+  });
+
   const [loading, setLoading] =
     useState(true);
 
@@ -448,6 +477,10 @@ function JobDetails() {
 
   const [closing, setClosing] =
     useState(false);
+
+  const [republishing, setRepublishing] =
+    useState(false);
+  const republishRequestInFlight = useRef(false);
 
   const [confirmationAction, setConfirmationAction] =
     useState(null);
@@ -478,6 +511,33 @@ function JobDetails() {
     };
 
     fetchCompanyProfile();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+
+    getCompanySubscriptionAccess()
+      .then((access) => {
+        if (active) {
+          setSubscriptionAccess(access);
+        }
+      })
+      .catch((subscriptionError) => {
+        console.error(
+          "Unable to verify company subscription:",
+          subscriptionError
+        );
+        if (active) {
+          setSubscriptionAccess({
+            eligible: false,
+            status: "UNVERIFIED",
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
 
@@ -721,6 +781,13 @@ const shortlisted =
       return;
     }
 
+    if (!subscriptionAccess.eligible) {
+      window.alert(
+        getCompanySubscriptionAccessMessage(subscriptionAccess)
+      );
+      return;
+    }
+
     setConfirmationAction("publish");
   };
 
@@ -731,6 +798,13 @@ const shortlisted =
       job.status !== "DRAFT" ||
       publishing
     ) {
+      return;
+    }
+
+    if (!subscriptionAccess.eligible) {
+      window.alert(
+        getCompanySubscriptionAccessMessage(subscriptionAccess)
+      );
       return;
     }
 
@@ -836,6 +910,75 @@ const shortlisted =
 
     } finally {
       setClosing(false);
+    }
+  };
+
+  const handleRepublishJob = () => {
+    if (
+      !job ||
+      job.status !== "CLOSED" ||
+      republishing ||
+      republishRequestInFlight.current
+    ) {
+      return;
+    }
+
+    if (!subscriptionAccess.eligible) {
+      window.alert(
+        getCompanySubscriptionAccessMessage(subscriptionAccess)
+      );
+      return;
+    }
+
+    setConfirmationAction("republish");
+  };
+
+  const handleConfirmRepublish = async () => {
+    if (
+      !job ||
+      job.status !== "CLOSED" ||
+      republishing ||
+      republishRequestInFlight.current
+    ) {
+      return;
+    }
+
+    if (!subscriptionAccess.eligible) {
+      window.alert(
+        getCompanySubscriptionAccessMessage(subscriptionAccess)
+      );
+      return;
+    }
+
+    republishRequestInFlight.current = true;
+
+    try {
+      setRepublishing(true);
+
+      const data = await republishClosedJob(job.id);
+      if (!data?.job) {
+        throw new Error(
+          "Republish response did not include updated job details."
+        );
+      }
+
+      setJob(data.job);
+      setConfirmationAction(null);
+      showSuccessToast("Job republished successfully.");
+    } catch (republishError) {
+      console.error(
+        "Failed to republish job:",
+        republishError
+      );
+
+      window.alert(
+        republishError?.response?.data?.message ||
+          republishError?.message ||
+          "Failed to republish the job."
+      );
+    } finally {
+      republishRequestInFlight.current = false;
+      setRepublishing(false);
     }
   };
 
@@ -955,7 +1098,17 @@ const shortlisted =
         <div className="min-h-full bg-background">
 
           <main className="mx-auto w-full max-w-[1440px] px-5 py-6 sm:px-8 lg:px-10 lg:py-8">
-
+            {!subscriptionAccess.eligible &&
+              subscriptionAccess.status !== "LOADING" && (
+                <div
+                  role="status"
+                  className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+                >
+                  {getCompanySubscriptionAccessMessage(
+                    subscriptionAccess
+                  )}
+                </div>
+              )}
 
             {/* =================================================
                 BREADCRUMB
@@ -1475,20 +1628,23 @@ const shortlisted =
 
                     {job.status ===
                       "DRAFT" && (
-                      <QuickAction
-                        label={
-                          publishing
-                            ? "Publishing..."
-                            : "Publish Job"
-                        }
-                        icon={CheckCircle2}
-                        onClick={
-                          handlePublishJob
-                        }
-                        disabled={publishing}
-                        iconBg="bg-emerald-50"
-                        iconColor="text-emerald-600"
-                      />
+                        <>
+                          <QuickAction
+                            label={
+                              publishing
+                                ? "Publishing..."
+                                : "Publish Job"
+                            }
+                            icon={CheckCircle2}
+                            onClick={handlePublishJob}
+                            disabled={
+                              publishing ||
+                              !subscriptionAccess.eligible
+                            }
+                            iconBg="bg-emerald-50"
+                            iconColor="text-emerald-600"
+                          />
+                        </>
                     )}
 
 
@@ -1510,6 +1666,24 @@ const shortlisted =
                       />
                     )}
 
+
+                    {isClosed && (
+                      <QuickAction
+                        label={
+                          republishing
+                            ? "Republishing..."
+                            : "Republish Job"
+                        }
+                        icon={RotateCcw}
+                        onClick={handleRepublishJob}
+                        disabled={
+                          republishing ||
+                          !subscriptionAccess.eligible
+                        }
+                        iconBg="bg-emerald-50"
+                        iconColor="text-emerald-600"
+                      />
+                    )}
 
                     {isClosed && (
                       <div className="flex items-center gap-3 rounded-xl border border-rose-100 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">
@@ -1878,13 +2052,15 @@ const shortlisted =
           confirmationAction
         )}
         type={confirmationAction}
+        jobTitle={job?.title || ""}
         loading={
-          publishing || closing
+          publishing || closing || republishing
         }
         onCancel={() => {
           if (
             !publishing &&
-            !closing
+            !closing &&
+            !republishing
           ) {
             setConfirmationAction(
               null
@@ -1895,7 +2071,9 @@ const shortlisted =
           confirmationAction ===
           "publish"
             ? handleConfirmPublish
-            : handleConfirmClose
+            : confirmationAction === "republish"
+              ? handleConfirmRepublish
+              : handleConfirmClose
         }
       />
 

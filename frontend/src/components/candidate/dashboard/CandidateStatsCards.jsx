@@ -35,10 +35,10 @@ function CandidateStatsCards({
       iconWrapper: "bg-violet-50 text-violet-600",
     },
     {
-      label: "Offers",
+      label: "Offer Letters Received",
       value: offerCount,
       icon: BadgeCheck,
-      description: "Job offers received",
+      description: "Offers sent to your registered email",
       iconWrapper: "bg-emerald-50 text-emerald-600",
     },
   ];

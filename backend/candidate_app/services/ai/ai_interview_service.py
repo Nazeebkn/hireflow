@@ -1,6 +1,8 @@
 import json
+import logging
 from datetime import datetime, time, timedelta
 
+from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -25,14 +27,159 @@ from candidate_app.services.notification.notification_service import (
     NotificationService,
 )
 from company_app.models import AIInterview
+from candidate_app.models import AIInterviewAnswer
+from subscription_app.services.subscription.ai_credit_service import (
+    AICreditService,
+)
+from subscription_app.services.subscription.subscription_service import (
+    SubscriptionService,
+)
+
+
+logger = logging.getLogger(__name__)
 
 
 class AIInterviewService:
     INTERVIEW_DURATION = 30
     PREPARATION_GAP = 30
     START_GRACE_PERIOD = 5
+    QUESTION_GENERATION_STALE_AFTER = timedelta(minutes=5)
     WORKING_START = time(9, 0)
     WORKING_END = time(17, 0)
+
+    @staticmethod
+    def enqueue_question_generation(interview):
+        interview_id = interview.pk
+
+        def enqueue():
+            from candidate_app.services.ai.ai_interview_task import (
+                generate_ai_interview_questions,
+            )
+
+            try:
+                task_result = generate_ai_interview_questions.apply_async(
+                    args=(interview_id,),
+                    retry=True,
+                    retry_policy={
+                        "max_retries": 3,
+                        "interval_start": 0,
+                        "interval_step": 0.2,
+                        "interval_max": 1,
+                    },
+                )
+            except Exception:
+                AIInterview.objects.filter(
+                    pk=interview_id,
+                    question_generation_status=(
+                        AIInterview.QuestionGenerationStatus.QUEUED
+                    ),
+                ).update(
+                    question_generation_status=(
+                        AIInterview.QuestionGenerationStatus.FAILED
+                    ),
+                    question_generation_updated_at=timezone.now(),
+                )
+                logger.exception(
+                    "Could not enqueue question generation for "
+                    "AI interview %s.",
+                    interview_id,
+                )
+                raise
+
+            logger.info(
+                "Queued question generation for AI interview %s "
+                "with Celery task %s.",
+                interview_id,
+                task_result.id,
+            )
+
+        with transaction.atomic():
+            locked_interview = (
+                AIInterview.objects
+                .select_for_update()
+                .get(pk=interview_id)
+            )
+
+            if AIInterviewQuestionRepository.get_question_count(
+                locked_interview
+            ):
+                if (
+                    locked_interview.question_generation_status
+                    != AIInterview.QuestionGenerationStatus.COMPLETED
+                ):
+                    locked_interview.question_generation_status = (
+                        AIInterview.QuestionGenerationStatus.COMPLETED
+                    )
+                    locked_interview.question_generation_updated_at = (
+                        timezone.now()
+                    )
+                    locked_interview.save(
+                        update_fields=[
+                            "question_generation_status",
+                            "question_generation_updated_at",
+                            "updated_at",
+                        ]
+                    )
+                return False
+
+            now = timezone.now()
+            active_statuses = (
+                AIInterview.QuestionGenerationStatus.QUEUED,
+                AIInterview.QuestionGenerationStatus.RUNNING,
+            )
+            last_updated = locked_interview.question_generation_updated_at
+            if (
+                locked_interview.question_generation_status
+                in active_statuses
+                and last_updated
+                and now - last_updated
+                < AIInterviewService.QUESTION_GENERATION_STALE_AFTER
+            ):
+                return False
+
+            locked_interview.question_generation_status = (
+                AIInterview.QuestionGenerationStatus.QUEUED
+            )
+            locked_interview.question_generation_updated_at = now
+            locked_interview.save(
+                update_fields=[
+                    "question_generation_status",
+                    "question_generation_updated_at",
+                    "updated_at",
+                ]
+            )
+            transaction.on_commit(enqueue)
+            return True
+
+    @staticmethod
+    def mark_question_generation_completed(interview):
+        with transaction.atomic():
+            locked_interview = (
+                AIInterview.objects
+                .select_for_update()
+                .get(pk=interview.pk)
+            )
+            if (
+                AIInterviewQuestionRepository.get_question_count(
+                    locked_interview
+                )
+                and locked_interview.question_generation_status
+                != AIInterview.QuestionGenerationStatus.COMPLETED
+            ):
+                locked_interview.question_generation_status = (
+                    AIInterview.QuestionGenerationStatus.COMPLETED
+                )
+                locked_interview.question_generation_updated_at = (
+                    timezone.now()
+                )
+                locked_interview.save(
+                    update_fields=[
+                        "question_generation_status",
+                        "question_generation_updated_at",
+                        "updated_at",
+                    ]
+                )
+
     @staticmethod
     def schedule_interview(application):
         candidate = application.candidate
@@ -40,17 +187,41 @@ class AIInterviewService:
             raise ValidationError(
                 "Candidate profile not found."
             )
-        if application.status != application.ApplicationStatus.SHORTLISTED:
-            raise ValidationError(
-                "Only shortlisted candidates can be scheduled for an AI interview."
-            )
         existing_interview = (
             AIInterviewRepository.get_interview_by_application(
                 application
             )
         )
         if existing_interview:
+            if (
+                existing_interview.status
+                == AIInterview.InterviewStatus.SCHEDULED
+                and not AIInterviewQuestionRepository.get_question_count(
+                    existing_interview
+                )
+            ):
+                AICreditService.require_available(
+                    application.job.company_id,
+                    AICreditService.Operation.INTERVIEW_QUESTION_SET,
+                    existing_interview.pk,
+                )
+                AIInterviewService.enqueue_question_generation(
+                    existing_interview
+                )
             return existing_interview
+
+        SubscriptionService.require_subscription_entitlement(
+            application.job.company_id
+        )
+
+        if application.status != application.ApplicationStatus.SHORTLISTED:
+            raise ValidationError(
+                "Only shortlisted candidates can be scheduled for an AI interview."
+            )
+        AICreditService.require_available(
+            application.job.company_id,
+            AICreditService.Operation.INTERVIEW_QUESTION_SET,
+        )
         today = timezone.localdate()
         interview_date = today + timedelta(days=1)
         while True:
@@ -95,10 +266,9 @@ class AIInterviewService:
                     )
 
 
-                    from candidate_app.services.ai.ai_interview_task import (
-                        generate_ai_interview_questions,
+                    AIInterviewService.enqueue_question_generation(
+                        interview
                     )
-                    generate_ai_interview_questions.delay(interview.id)
                     NotificationService.create_notification(
                         user=application.candidate.user,
                         notification_type=(
@@ -128,10 +298,6 @@ class AIInterviewService:
             
     @staticmethod
     def start_interview(interview):
-        if not AIInterviewQuestionRepository.get_question_count(interview):
-            raise ValidationError(
-                "Interview questions are still being prepared. Please try again shortly."
-            )
         if interview.status != interview.InterviewStatus.SCHEDULED:
             raise ValidationError(
                 "This interview cannot be started."
@@ -151,7 +317,19 @@ class AIInterviewService:
             raise ValidationError(
                 "The interview start time has expired."
             )
+
+        if not AIInterviewQuestionRepository.get_question_count(interview):
+            if timezone.now() <= latest_start_time:
+                AIInterviewService.enqueue_question_generation(
+                    interview
+                )
+            raise ValidationError(
+                "Interview questions are still being prepared. Please try again shortly."
+            )
+
+        AIInterviewService.mark_question_generation_completed(interview)
         return AIInterviewRepository.start_interview(interview)
+
     @staticmethod
     def generate_questions(interview):
         existing_questions = (
@@ -161,6 +339,11 @@ class AIInterviewService:
         )
         if existing_questions.exists():
             return existing_questions
+        AICreditService.require_available(
+            interview.application.job.company_id,
+            AICreditService.Operation.INTERVIEW_QUESTION_SET,
+            interview.pk,
+        )
         job = interview.application.job
         job_skills = job.skills
         prompt = f"""
@@ -313,34 +496,67 @@ class AIInterviewService:
                 "No interview questions were generated."
             )
         print("AI TASK: QUESTIONS COUNT:", len(questions), flush=True)
-        created_questions = []
-        print("AI TASK: BEFORE DB SAVE", flush=True)
-        for index, question in enumerate(
-            questions,
-            start=1,
-        ):
-            created_question = (
-                AIInterviewQuestionRepository.create_question(
-                    interview=interview,
-                    question_text=question["question_text"],
-                    question_type=question["question_type"],
-                    difficulty=question["difficulty"],
-                    question_order=index,
-                    skill=question.get("skill"),
-                    programming_language=question.get(
-                        "programming_language"
-                    ),
-                    starter_code=question.get(
-                        "starter_code"
-                    ),
-                    test_cases=question.get(
-                        "test_cases",
-                        [],
-                    ),
+
+        with transaction.atomic():
+            locked_interview = (
+                AIInterview.objects
+                .select_for_update()
+                .get(pk=interview.pk)
+            )
+            existing_questions = (
+                AIInterviewQuestionRepository.get_questions_by_interview(
+                    locked_interview
                 )
             )
-            created_questions.append(created_question)
-        return created_questions
+            if existing_questions.exists():
+                return existing_questions
+
+            AICreditService.consume(
+                locked_interview.application.job.company_id,
+                AICreditService.Operation.INTERVIEW_QUESTION_SET,
+                locked_interview.pk,
+            )
+            created_questions = []
+            print("AI TASK: BEFORE DB SAVE", flush=True)
+            for index, question in enumerate(
+                questions,
+                start=1,
+            ):
+                created_question = (
+                    AIInterviewQuestionRepository.create_question(
+                        interview=locked_interview,
+                        question_text=question["question_text"],
+                        question_type=question["question_type"],
+                        difficulty=question["difficulty"],
+                        question_order=index,
+                        skill=question.get("skill"),
+                        programming_language=question.get(
+                            "programming_language"
+                        ),
+                        starter_code=question.get(
+                            "starter_code"
+                        ),
+                        test_cases=question.get(
+                            "test_cases",
+                            [],
+                        ),
+                    )
+                )
+                created_questions.append(created_question)
+            locked_interview.question_generation_status = (
+                AIInterview.QuestionGenerationStatus.COMPLETED
+            )
+            locked_interview.question_generation_updated_at = (
+                timezone.now()
+            )
+            locked_interview.save(
+                update_fields=[
+                    "question_generation_status",
+                    "question_generation_updated_at",
+                    "updated_at",
+                ]
+            )
+            return created_questions
     @staticmethod
     def get_questions(interview):
         return AIInterviewQuestionRepository.get_questions_by_interview(
@@ -363,6 +579,11 @@ class AIInterviewService:
             )
         answer = AIInterviewAnswerRepository.get_answer_by_question(
             question
+        )
+        AICreditService.require_available(
+            interview.application.job.company_id,
+            AICreditService.Operation.THEORY_ANSWER_EVALUATION,
+            answer.pk if answer else None,
         )
         if not answer:
             answer = AIInterviewAnswerRepository.create_answer(
@@ -512,12 +733,28 @@ class AIInterviewService:
             raise ValidationError(
                 "Invalid AI evaluation response."
             )
-        AIInterviewAnswerRepository.update_score(
-            answer=answer,
-            score=score,
-            ai_feedback=feedback,
-        )
-        return answer
+        with transaction.atomic():
+            locked_answer = (
+                AIInterviewAnswer.objects
+                .select_for_update()
+                .select_related(
+                    "question__interview__application__job"
+                )
+                .get(pk=answer.pk)
+            )
+            if locked_answer.ai_feedback:
+                return locked_answer
+
+            AICreditService.consume(
+                locked_answer.question.interview.application.job.company_id,
+                AICreditService.Operation.THEORY_ANSWER_EVALUATION,
+                locked_answer.pk,
+            )
+            return AIInterviewAnswerRepository.update_score(
+                answer=locked_answer,
+                score=score,
+                ai_feedback=feedback,
+            )
     
     
     

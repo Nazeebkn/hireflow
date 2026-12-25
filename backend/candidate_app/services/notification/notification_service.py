@@ -2,6 +2,9 @@ from candidate_app.models import Notification
 from candidate_app.repositories.notification.notification_repository import (
     NotificationRepository,
 )
+from core.services.notification_broadcast_service import (
+    publish_notification_on_commit,
+)
 
 
 class NotificationService:
@@ -12,13 +15,17 @@ class NotificationService:
         notification_type,
         title,
         message,
+        action_url="",
     ):
-        return NotificationRepository.create_notification(
+        notification = NotificationRepository.create_notification(
             user=user,
             notification_type=notification_type,
             title=title,
             message=message,
+            action_url=action_url,
         )
+        publish_notification_on_commit(notification)
+        return notification
 
     @staticmethod
     def get_user_notifications(user):

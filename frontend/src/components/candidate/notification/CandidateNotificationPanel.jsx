@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   X,
   Trash2,
@@ -11,26 +12,74 @@ import {
   clearAllCandidateNotifications,
   deleteCandidateNotification,
 } from "../../../services/candidate/candidateNotificationService";
+import { useNotificationSocket } from "../../notifications/NotificationSocketContext";
+
+const mergeNotifications = (current, incoming) => {
+  const notificationsById = new Map(
+    current.map((notification) => [
+      String(notification.id),
+      notification,
+    ]),
+  );
+
+  incoming.forEach((notification) => {
+    notificationsById.set(String(notification.id), notification);
+  });
+
+  return [...notificationsById.values()].sort(
+    (left, right) =>
+      new Date(right.created_at).getTime() -
+      new Date(left.created_at).getTime(),
+  );
+};
 
 const CandidateNotificationPanel = ({
   onClose,
   onUnreadCountChange,
 }) => {
+  const navigate = useNavigate();
+  const {
+    notificationEvents,
+    notificationSequence,
+    reconciliationRevision,
+  } = useNotificationSocket();
+  const initialSequence = useRef(notificationSequence);
+  const notificationEventsRef = useRef(notificationEvents);
+  const liveNotificationIds = useRef(new Set());
+  const fetchRequestId = useRef(0);
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
   const [clearingAll, setClearingAll] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
 
   useEffect(() => {
+    notificationEventsRef.current = notificationEvents;
+  }, [notificationEvents]);
+
+  useEffect(() => {
+    let active = true;
+    const requestId = ++fetchRequestId.current;
     const fetchNotifications = async () => {
       try {
         const data = await getCandidateNotifications();
-
-        setNotifications(
+        const fetchedNotifications =
           Array.isArray(data)
             ? data
-            : data.results || []
-        );
+            : data.results || [];
+        const liveNotifications = notificationEventsRef.current
+          .filter(
+            (event) => event.sequence > initialSequence.current,
+          )
+          .map((event) => event.notification);
+
+        if (active && requestId === fetchRequestId.current) {
+          setNotifications(
+            mergeNotifications(
+              liveNotifications,
+              fetchedNotifications,
+            ),
+          );
+        }
       } catch (error) {
         console.error(
           "Failed to fetch notifications:",
@@ -42,32 +91,62 @@ const CandidateNotificationPanel = ({
     };
 
     fetchNotifications();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [reconciliationRevision]);
+
+  useEffect(() => {
+    const newNotifications = notificationEvents
+      .filter((event) => event.sequence > initialSequence.current)
+      .map((event) => event.notification)
+      .filter((notification) => {
+        const id = String(notification.id);
+        if (liveNotificationIds.current.has(id)) {
+          return false;
+        }
+        liveNotificationIds.current.add(id);
+        return true;
+      });
+
+    if (newNotifications.length > 0) {
+      setNotifications((current) =>
+        mergeNotifications(current, newNotifications),
+      );
+    }
+  }, [notificationEvents]);
 
   const handleNotificationClick = async (notification) => {
-    if (notification.is_read) {
-      return;
+    if (!notification.is_read) {
+      try {
+        await markCandidateNotificationAsRead(
+          notification.id
+        );
+
+        setNotifications((prev) =>
+          prev.map((item) =>
+            item.id === notification.id
+              ? { ...item, is_read: true }
+              : item
+          )
+        );
+
+        onUnreadCountChange?.(-1);
+      } catch (error) {
+        console.error(
+          "Failed to mark notification as read:",
+          error
+        );
+      }
     }
 
-    try {
-      await markCandidateNotificationAsRead(
-        notification.id
-      );
-
-      setNotifications((prev) =>
-        prev.map((item) =>
-          item.id === notification.id
-            ? { ...item, is_read: true }
-            : item
-        )
-      );
-
-      onUnreadCountChange?.(-1);
-    } catch (error) {
-      console.error(
-        "Failed to mark notification as read:",
-        error
-      );
+    if (
+      notification.action_url?.startsWith(
+        "/candidate/applications/"
+      )
+    ) {
+      onClose?.();
+      navigate(notification.action_url);
     }
   };
 

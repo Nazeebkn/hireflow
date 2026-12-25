@@ -9,10 +9,13 @@ import {
   Loader2,
   AlertCircle,
 } from "lucide-react";
+import { useLocation, useNavigate } from "react-router-dom";
 
 import { logout } from "../../../services/api";
 
 function CandidateDashboardSidebar() {
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
@@ -34,14 +37,12 @@ function CandidateDashboardSidebar() {
     },
   ];
 
-  const currentPath = window.location.pathname;
-
   const handleNavigation = (path) => {
-    window.location.href = path;
+    navigate(path);
   };
 
   const handleSettingsClick = () => {
-    window.location.href = "/candidate/settings";
+    navigate("/candidate/settings");
   };
 
   const handleLogoutClick = () => {
@@ -85,9 +86,9 @@ function CandidateDashboardSidebar() {
               const Icon = item.icon;
 
               const isActive =
-                currentPath === item.path ||
+                pathname === item.path ||
                 (item.path !== "/candidate/dashboard" &&
-                  currentPath.startsWith(item.path));
+                  pathname.startsWith(item.path));
 
               return (
                 <button
@@ -125,7 +126,7 @@ function CandidateDashboardSidebar() {
             type="button"
             onClick={handleSettingsClick}
             className={`group flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${
-              currentPath === "/candidate/settings"
+              pathname === "/candidate/settings"
                 ? "bg-primary text-white"
                 : "text-text-secondary hover:bg-background hover:text-text"
             }`}
@@ -133,7 +134,7 @@ function CandidateDashboardSidebar() {
             <Settings
               size={18}
               strokeWidth={
-                currentPath === "/candidate/settings"
+                pathname === "/candidate/settings"
                   ? 2.2
                   : 1.8
               }

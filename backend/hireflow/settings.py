@@ -26,6 +26,16 @@ SECRET_KEY = config("SECRET_KEY")
 
 FRONTEND_URL = config("FRONTEND_URL")
 
+HIREFLOW_AI_CREDIT_COSTS = {
+    "resume_screening": 2,
+    "interview_question_set": 5,
+    "theory_answer_evaluation": 1,
+}
+
+RAZORPAY_KEY_ID = config("RAZORPAY_KEY_ID", default="")
+RAZORPAY_KEY_SECRET = config("RAZORPAY_KEY_SECRET", default="")
+RAZORPAY_WEBHOOK_SECRET = config("RAZORPAY_WEBHOOK_SECRET", default="")
+
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = config("DEBUG", cast=bool)
 
@@ -48,6 +58,7 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
     'rest_framework',
     'corsheaders',
+    'channels',
     
     # Local Apps
     'users',
@@ -57,6 +68,8 @@ INSTALLED_APPS = [
     'candidate_app',
     'core',
     "rest_framework_simplejwt.token_blacklist",
+    'subscription_app.apps.SubscriptionAppConfig',
+
     
       # Cloudinary
     'cloudinary',
@@ -181,6 +194,7 @@ AUTH_USER_MODEL = "users.User"
 
 # CORS
 CORS_ALLOW_ALL_ORIGINS = True
+CORS_EXPOSE_HEADERS = ("ETag",)
 
 # Django REST Framework
 REST_FRAMEWORK = {
@@ -223,3 +237,45 @@ CELERY_RESULT_BACKEND = config(
     "CELERY_RESULT_BACKEND",
     default="redis://redis:6379/0",
 )
+
+ASGI_APPLICATION = "hireflow.asgi.application"
+
+NOTIFICATION_REDIS_URL = config(
+    "NOTIFICATION_REDIS_URL",
+    default="redis://redis:6379/1",
+)
+NOTIFICATION_WS_TICKET_TTL = 30
+
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {
+            "hosts": [NOTIFICATION_REDIS_URL],
+            "capacity": 100,
+            "expiry": 60,
+        },
+    },
+}
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "core": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        },
+    },
+    "handlers": {
+        "core_console": {
+            "class": "logging.StreamHandler",
+            "formatter": "core",
+        },
+    },
+    "loggers": {
+        "core": {
+            "handlers": ["core_console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
+}

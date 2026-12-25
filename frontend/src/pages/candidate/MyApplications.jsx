@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 
 import CandidateDashboardSidebar from "../../components/candidate/dashboard/CandidateDashboardSidebar";
+import CandidateDashboardHeader from "../../components/candidate/dashboard/CandidateDashboardHeader";
 
 import {
   getCandidateApplications,
@@ -315,13 +316,18 @@ const MyApplications = () => {
           <CandidateDashboardSidebar />
         </div>
 
-        <main className="flex min-w-0 flex-1 items-center justify-center">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <CandidateDashboardHeader
+            subtitle="Monitor every application throughout the hiring journey."
+          />
 
-          <p className="text-sm text-text-secondary">
-            Loading your applications...
-          </p>
+          <main className="flex min-w-0 flex-1 items-center justify-center">
+            <p className="text-sm text-text-secondary">
+              Loading your applications...
+            </p>
+          </main>
 
-        </main>
+        </div>
 
       </div>
     );
@@ -347,47 +353,9 @@ const MyApplications = () => {
 
         {/* ================= TOP BAR ================= */}
 
-        <header className="flex shrink-0 items-center justify-between border-b border-border bg-background px-4 py-3 sm:px-6 lg:px-7">
-
-          <div>
-
-            <h1 className="text-lg font-bold text-primary sm:text-xl">
-              My Applications
-            </h1>
-
-            <p className="mt-0.5 text-xs text-text-secondary sm:text-sm">
-              Monitor every application throughout the hiring journey.
-            </p>
-
-          </div>
-
-
-          {/* Header Search */}
-
-          <div className="hidden w-72 lg:block">
-
-            <div className="relative">
-
-              <Search
-                size={17}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-text-secondary"
-              />
-
-              <input
-                type="text"
-                value={search}
-                onChange={(event) =>
-                  setSearch(event.target.value)
-                }
-                placeholder="Search applications..."
-                className="w-full rounded-xl border border-border bg-surface py-2 pl-10 pr-3 text-sm text-text outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
-
-            </div>
-
-          </div>
-
-        </header>
+        <CandidateDashboardHeader
+          subtitle="Monitor every application throughout the hiring journey."
+        />
 
 
         {/* ================= CONTENT AREA ================= */}
@@ -404,9 +372,9 @@ const MyApplications = () => {
               <div className="space-y-5">
 
 
-                {/* ================= MOBILE SEARCH ================= */}
+                {/* ================= APPLICATION SEARCH ================= */}
 
-                <div className="lg:hidden">
+                <div>
 
                   <div className="relative">
 
@@ -476,7 +444,7 @@ const MyApplications = () => {
                   <div className="rounded-xl border border-border bg-surface p-4 shadow-sm">
 
                     <p className="text-[10px] font-bold uppercase tracking-wider text-primary">
-                      Offers
+                      Selected / Hired
                     </p>
 
                     <p className="mt-1 text-2xl font-bold text-text">
@@ -1035,7 +1003,7 @@ const MyApplications = () => {
                     <div className="flex justify-between text-xs">
 
                       <span className="text-text-secondary">
-                        Success Rate
+                        Selection / Hire Rate
                       </span>
 
                       <span className="font-bold text-text">

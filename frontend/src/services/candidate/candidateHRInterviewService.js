@@ -21,3 +21,15 @@ export const getCandidateHRInterviewToken = async (interviewId) => {
 
     return response.data;
 };
+
+
+/**
+ * Notify the company when HR does not join the interview.
+ */
+export const contactCompanyForHRInterview = async (interviewId) => {
+    const response = await api.post(
+        `/candidate/hr-interviews/${interviewId}/contact-company/`
+    );
+
+    return response.data;
+};

@@ -8,6 +8,9 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
 from company_app.models import HRInterview
+from company_app.services.hr_interview.hr_interview_service import (
+    HRInterviewService,
+)
 from core.services.livekit_service import LiveKitService
 
 from candidate_app.repositories.hr_interview.candidate_hr_interview_repository import (
@@ -48,19 +51,10 @@ class CandidateHRInterviewService:
         if not interview:
             raise NotFound("HR interview not found.")
 
-        if interview.status not in (HRInterview.InterviewStatus.SCHEDULED, HRInterview.InterviewStatus.HR_NO_SHOW):
-            raise ValidationError(
-                "This interview is not available to join."
-            )
-
-        join_available_at = (
-            interview.scheduled_at - timedelta(minutes=10)
+        token_ttl = HRInterviewService.validate_room_join(
+            interview,
+            participant="candidate",
         )
-
-        if timezone.now() < join_available_at:
-            raise ValidationError(
-                "Interview joining is not available yet."
-            )
 
         livekit_url = os.getenv("LIVEKIT_URL")
 
@@ -69,7 +63,10 @@ class CandidateHRInterviewService:
                 "LiveKit server URL is not configured."
             )
 
-        room_name = f"hr-interview-{interview.id}"
+        room_name = LiveKitService.get_hr_interview_room_name(
+            interview.id,
+            interview.session_id,
+        )
 
         participant_name = (
             f"{candidate.first_name} {candidate.last_name}"
@@ -80,19 +77,25 @@ class CandidateHRInterviewService:
                 room_name=room_name,
                 identity=f"candidate-{candidate.id}",
                 participant_name=participant_name,
+                ttl=token_ttl,
+                session_id=interview.session_id,
             )
         except ValueError as error:
             raise ValidationError(str(error))
 
         return {
-    "token": token,
-    "url": livekit_url,
-    "room_name": room_name,
-    "scheduled_at": interview.scheduled_at,
-    "candidate_joined_at": interview.candidate_joined_at,
-    "company_joined_at": interview.company_joined_at,
-    "status": interview.status,
-}
+            "token": token,
+            "url": livekit_url,
+            "room_name": room_name,
+            "scheduled_at": interview.scheduled_at,
+            "candidate_joined_at": interview.candidate_joined_at,
+            "company_joined_at": interview.company_joined_at,
+            "status": interview.status,
+            **HRInterviewService.get_disconnect_state(
+                interview,
+                participant="candidate",
+            ),
+        }
 
 
 
@@ -113,35 +116,51 @@ class CandidateHRInterviewService:
         if not interview:
             raise NotFound("HR interview not found.")
 
-        if interview.status not in (
-            HRInterview.InterviewStatus.SCHEDULED,
-            HRInterview.InterviewStatus.HR_NO_SHOW,
-        ):
-            raise ValidationError("This interview is not available.")
-
-        deadline = interview.scheduled_at + timedelta(minutes=5)
-
-        if timezone.now() < deadline:
-            raise ValidationError(
-                "You can contact the company after the 5-minute grace period."
-            )
-
-        if (
-            not interview.candidate_joined_at
-            or interview.candidate_joined_at > deadline
-        ):
-            raise ValidationError(
-                "You must have joined within the 5-minute grace period."
-            )
-
-        if interview.company_joined_at:
-            raise ValidationError(
-                "The company has already joined the interview."
-            )
-
         if interview.contact_company_email_sent_at:
             raise ValidationError(
                 "Contact email has already been sent for this interview."
+            )
+
+        disconnect_state = HRInterviewService.get_disconnect_state(
+            interview,
+            participant="candidate",
+        )
+        if not disconnect_state["can_contact_company"]:
+            raise ValidationError("This interview is not available.")
+
+        company_cycle = HRInterviewService._get_disconnect_cycle(
+            interview,
+            "company",
+        )
+        company_disconnect_expired = (
+            HRInterviewService._disconnect_cycle_expired(
+                company_cycle,
+                timezone.now(),
+            )
+        )
+        if not company_disconnect_expired:
+            deadline = interview.scheduled_at + timedelta(minutes=5)
+            if (
+                not interview.candidate_joined_at
+                or interview.candidate_joined_at > deadline
+            ):
+                raise ValidationError(
+                    "You must have joined within the 5-minute grace period."
+                )
+            if interview.company_joined_at:
+                raise ValidationError(
+                    "The company has already joined the interview."
+                )
+        elif (
+            not interview.candidate_joined_at
+            or not interview.company_joined_at
+            or not HRInterviewService.both_attended_within_initial_grace(
+                interview
+            )
+        ):
+            raise ValidationError(
+                "Both participants must have joined within the initial "
+                "grace period."
             )
 
         company_email = interview.application.job.company.user.email
@@ -155,21 +174,24 @@ class CandidateHRInterviewService:
 
         job_title = interview.application.job.title
 
-        subject = "HR Interview No-Show - Follow-up Required"
-
+        subject = "HR Interview - Follow-up Required"
+        incident_message = (
+            "The company representative disconnected and did not rejoin "
+            "within the 5-minute grace period."
+            if company_disconnect_expired
+            else (
+                "The scheduled HR interview was not attended by the HR "
+                "representative within the 5-minute grace period."
+            )
+        )
         message = (
             "Hello HR Team,\n\n"
-            "This is to notify you that the scheduled HR interview "
-            "was not attended by the HR representative within the "
-            "5-minute grace period.\n\n"
+            f"{incident_message}\n\n"
             "Interview Details:\n"
             f"Candidate Name: {candidate_name}\n"
             f"Job Position: {job_title}\n"
             f"Scheduled Date & Time: "
-            f"{timezone.localtime(interview.scheduled_at).strftime('%d %b %Y, %I:%M %p')}\n"
-            "Interview Status: HR No-Show\n\n"
-            "The candidate joined the interview within the allowed "
-            "grace period, but no HR representative attended.\n\n"
+            f"{timezone.localtime(interview.scheduled_at).strftime('%d %b %Y, %I:%M %p')}\n\n"
             "Please contact the candidate and arrange a new interview schedule.\n\n"
             "Regards,\n"
             "HireFlow - Recruitment Platform"

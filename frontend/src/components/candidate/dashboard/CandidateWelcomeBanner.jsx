@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   ArrowRight,
   BellRing,
@@ -8,6 +9,7 @@ import {
 } from "lucide-react";
 
 function CandidateWelcomeBanner({ profile }) {
+  const navigate = useNavigate();
   const [showComingSoon, setShowComingSoon] = useState(false);
 
   const firstName = profile?.first_name || "Candidate";
@@ -71,9 +73,7 @@ function CandidateWelcomeBanner({ profile }) {
                 {/* Search Jobs */}
                 <button
                   type="button"
-                  onClick={() =>
-                    (window.location.href = "/candidate/jobs")
-                  }
+                  onClick={() => navigate("/candidate/jobs")}
                   className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2.5 text-sm font-semibold text-primary transition hover:bg-white/90"
                 >
                   Search Jobs

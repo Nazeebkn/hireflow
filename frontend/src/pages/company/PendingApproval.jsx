@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
-import ProfileCompletionNavbar from "../../components/candidate/profile-completion/ProfileCompletionNavbar";
 import ProfileCompletionFooter from "../../components/candidate/profile-completion/ProfileCompletionFooter";
 import PendingApprovalCard from "../../components/company/pending/PendingApprovalCard";
 
@@ -67,8 +66,11 @@ function PendingApproval() {
   return (
     <div className="flex min-h-screen flex-col bg-background">
 
-      <ProfileCompletionNavbar />
-
+<header className="border-b border-border bg-surface px-8 py-4">
+  <h1 className="text-2xl font-bold text-primary">
+    HireFlow
+  </h1>
+</header>
       <main className="flex-1 flex items-center justify-center px-6 py-10">
         <PendingApprovalCard />
       </main>

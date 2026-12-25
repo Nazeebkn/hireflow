@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   Check,
@@ -10,6 +11,7 @@ import {
 } from "lucide-react";
 
 import CandidateDashboardLayout from "../../components/candidate/dashboard/CandidateDashboardLayout";
+import { useCandidateProfile } from "../../components/candidate/profile/candidateProfileState";
 
 import PersonalInfoSection from "../../components/candidate/profile/PersonalInfoSection";
 import ProfessionalInfoSection from "../../components/candidate/profile/ProfessionalInfoSection";
@@ -60,6 +62,8 @@ import {
 } from "../../utils/validation";
 
 function CandidateProfile({ embedded = false }) {
+  const navigate = useNavigate();
+  const { setCandidateProfile } = useCandidateProfile();
   const [profile, setProfile] = useState(null);
   const [formData, setFormData] = useState({});
 
@@ -150,6 +154,7 @@ function CandidateProfile({ embedded = false }) {
       const data = await getCandidateProfile();
 
       setProfile(data);
+      setCandidateProfile(data);
 
       setProfilePicturePreview(
         data?.profile_picture || ""
@@ -169,6 +174,7 @@ function CandidateProfile({ embedded = false }) {
         portfolio_url: data?.portfolio_url || "",
       });
     } catch (error) {
+      setCandidateProfile(null);
       setServerError(
         error.response?.data?.detail ||
           error.response?.data?.message ||
@@ -1120,6 +1126,7 @@ function CandidateProfile({ embedded = false }) {
         await updateCandidateProfile(data);
 
       setProfile(updatedProfile);
+      setCandidateProfile(updatedProfile);
 
       setProfilePicture(null);
 
@@ -1454,10 +1461,7 @@ function CandidateProfile({ embedded = false }) {
           <div>
             <button
               type="button"
-              onClick={() =>
-                (window.location.href =
-                  "/candidate/dashboard")
-              }
+              onClick={() => navigate("/candidate/dashboard")}
               className="mb-3 inline-flex items-center gap-2 text-sm font-medium text-text-secondary transition hover:text-primary"
             >
               <ArrowLeft size={16} />
@@ -1692,14 +1696,16 @@ function CandidateProfile({ embedded = false }) {
 
           <div className="space-y-5">
 
-            <SocialLinksSection
-              formData={formData}
-              handleChange={handleChange}
-              editing={editing}
-              errors={errors}
-              ProfileSection={ProfileSection}
-              FormField={FormField}
-            />
+            {!embedded && (
+              <SocialLinksSection
+                formData={formData}
+                handleChange={handleChange}
+                editing={editing}
+                errors={errors}
+                ProfileSection={ProfileSection}
+                FormField={FormField}
+              />
+            )}
 
             {/* <SkillsSection
               skills={skills}

@@ -29,5 +29,5 @@ COPY . .
 # Expose Django port
 EXPOSE 8000
 
-# Start Django development server
-CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+# Serve HTTP and WebSocket traffic through the ASGI application.
+CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "hireflow.asgi:application"]

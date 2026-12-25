@@ -4,6 +4,7 @@ import { ArrowLeft } from "lucide-react";
 import { getCandidateJobs } from "../../services/candidate/candidateJobService";
 
 import CandidateDashboardSidebar from "../../components/candidate/dashboard/CandidateDashboardSidebar";
+import CandidateDashboardHeader from "../../components/candidate/dashboard/CandidateDashboardHeader";
 import CandidateJobSearchHeader from "../../components/candidate/jobs/CandidateJobSearchHeader";
 import CandidateJobFilterDrawer from "../../components/candidate/jobs/CandidateJobFilterDrawer";
 import CandidateJobList from "../../components/candidate/jobs/CandidateJobList";
@@ -153,16 +154,9 @@ const Jobs = () => {
             {/* Main Content */}
             <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
 
-                {/* Page Heading */}
-                <div className="shrink-0 border-b border-border bg-background px-4 py-4 sm:px-6 sm:py-5">
-                    <h1 className="text-lg font-bold text-text sm:text-xl">
-                        Job Search
-                    </h1>
-
-                    <p className="mt-1 text-xs text-text-secondary sm:text-sm">
-                        Find your next career opportunity
-                    </p>
-                </div>
+                <CandidateDashboardHeader
+                    subtitle="Find your next career opportunity"
+                />
 
 
                 {/* Desktop Workspace */}

@@ -25,5 +25,6 @@ urlpatterns = [
     path("api/company/", include("company_app.urls")),
     path("api/admin/", include("admin_app.urls")),
     path("api/webhooks/livekit/", livekit_webhook, name="livekit-webhook"),
+    path("api/subscription/", include("subscription_app.urls")),
 
 ]

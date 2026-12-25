@@ -188,7 +188,9 @@ const CompanyApplicationDetail = () => {
 
                 if (!data?.resume_report) {
                     setResumeReportError(
-                        "Resume screening report is not available yet."
+                        data?.resume_screening_status === "NOT_PROCESSED"
+                            ? "AI resume screening was not processed because the employer does not have an active subscription. The application remains available."
+                            : "Resume screening report is not available yet."
                     );
                 }
 

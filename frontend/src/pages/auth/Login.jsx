@@ -32,6 +32,8 @@ const saveAuthData = (data, rememberMe) => {
   storage.setItem("accessToken", data.access);
   storage.setItem("refreshToken", data.refresh);
   storage.setItem("user", JSON.stringify(data.user));
+
+  window.dispatchEvent(new Event("hireflow:auth-changed"));
 };
 
 function Login() {

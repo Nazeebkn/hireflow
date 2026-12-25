@@ -1,80 +1,155 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bell,
   ChevronDown,
   Check,
   Trash2,
 } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 
 import {
   getAdminNotifications,
-  getAdminUnreadNotificationCount,
   markAdminNotificationAsRead,
   markAllAdminNotificationsAsRead,
   deleteAdminNotification,
   clearAllAdminNotifications,
 } from "../../../services/admin/adminService";
+import { useNotificationSocket } from "../../notifications/NotificationSocketContext";
+import { createNotificationReadTracker } from "../../notifications/notificationReadTracker";
+
+const mergeNotifications = (current, incoming) => {
+  const notificationsById = new Map(
+    current.map((notification) => [
+      String(notification.id),
+      notification,
+    ]),
+  );
+
+  incoming.forEach((notification) => {
+    notificationsById.set(String(notification.id), notification);
+  });
+
+  return [...notificationsById.values()].sort(
+    (left, right) =>
+      new Date(right.created_at).getTime() -
+      new Date(left.created_at).getTime(),
+  );
+};
 
 function DashboardNavbar() {
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
-  const [unreadCount, setUnreadCount] = useState(0);
   const [showNotifications, setShowNotifications] = useState(false);
   const [loading, setLoading] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const [clearingAll, setClearingAll] = useState(false);
-
-  const fetchNotifications = async () => {
-    try {
-      const [notificationData, unreadData] = await Promise.all([
-        getAdminNotifications(),
-        getAdminUnreadNotificationCount(),
-      ]);
-
-      setNotifications(
-        Array.isArray(notificationData)
-          ? notificationData
-          : notificationData.results || []
-      );
-
-      setUnreadCount(unreadData.unread_count || 0);
-    } catch (error) {
-      console.error(
-        "Failed to fetch admin notifications:",
-        error
-      );
-    }
-  };
+  const {
+    unreadCount,
+    changeUnreadCount,
+    notificationEvents,
+    notificationSequence,
+    reconciliationRevision,
+  } = useNotificationSocket();
+  const initialSequence = useRef(notificationSequence);
+  const notificationEventsRef = useRef(notificationEvents);
+  const liveNotificationIds = useRef(new Set());
+  const fetchRequestId = useRef(0);
+  const readTracker = useRef(createNotificationReadTracker());
 
   useEffect(() => {
+    notificationEventsRef.current = notificationEvents;
+  }, [notificationEvents]);
+
+  useEffect(() => {
+    let active = true;
+    const requestId = ++fetchRequestId.current;
+
+    const fetchNotifications = async () => {
+      try {
+        const notificationData = await getAdminNotifications();
+        const fetchedNotifications =
+          Array.isArray(notificationData)
+            ? notificationData
+            : notificationData.results || [];
+        const liveNotifications = notificationEventsRef.current
+          .filter(
+            (event) => event.sequence > initialSequence.current,
+          )
+          .map((event) => event.notification);
+
+        if (active && requestId === fetchRequestId.current) {
+          setNotifications(
+            mergeNotifications(
+              liveNotifications,
+              fetchedNotifications,
+            ),
+          );
+        }
+      } catch (error) {
+        console.error(
+          "Failed to fetch admin notifications:",
+          error
+        );
+      }
+    };
+
     fetchNotifications();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [reconciliationRevision]);
+
+  useEffect(() => {
+    const newNotifications = notificationEvents
+      .filter((event) => event.sequence > initialSequence.current)
+      .map((event) => event.notification)
+      .filter((notification) => {
+        const id = String(notification.id);
+        if (liveNotificationIds.current.has(id)) {
+          return false;
+        }
+        liveNotificationIds.current.add(id);
+        return true;
+      });
+
+    if (newNotifications.length > 0) {
+      setNotifications((current) =>
+        mergeNotifications(current, newNotifications),
+      );
+    }
+  }, [notificationEvents]);
 
   const handleNotificationClick = async (notification) => {
-    if (notification.is_read) {
-      return;
+    const notificationId = String(notification.id);
+    if (!notification.is_read && readTracker.current.begin(notificationId)) {
+      try {
+        await markAdminNotificationAsRead(notification.id);
+        const shouldDecrement = readTracker.current.complete(notificationId);
+        setNotifications((previous) =>
+          previous.map((item) =>
+            String(item.id) === notificationId
+              ? { ...item, is_read: true }
+              : item
+          )
+        );
+        if (shouldDecrement) {
+          changeUnreadCount(-1);
+        }
+      } catch (error) {
+        readTracker.current.fail(notificationId);
+        console.error(
+          "Failed to mark notification as read:",
+          error
+        );
+      }
     }
 
-    try {
-      await markAdminNotificationAsRead(
-        notification.id
-      );
-
-      setNotifications((previous) =>
-        previous.map((item) =>
-          item.id === notification.id
-            ? { ...item, is_read: true }
-            : item
-        )
-      );
-
-      setUnreadCount((previous) =>
-        Math.max(previous - 1, 0)
-      );
-    } catch (error) {
-      console.error(
-        "Failed to mark notification as read:",
-        error
-      );
+    if (
+      typeof notification.action_url === "string"
+      && notification.action_url.startsWith("/admin/")
+    ) {
+      setShowNotifications(false);
+      navigate(notification.action_url);
     }
   };
 
@@ -88,6 +163,11 @@ function DashboardNavbar() {
 
       await markAllAdminNotificationsAsRead();
 
+      const newlyReadCount = readTracker.current.markMany(
+        notifications
+          .filter((notification) => !notification.is_read)
+          .map((notification) => notification.id),
+      );
       setNotifications((previous) =>
         previous.map((notification) => ({
           ...notification,
@@ -95,7 +175,7 @@ function DashboardNavbar() {
         }))
       );
 
-      setUnreadCount(0);
+      changeUnreadCount(-newlyReadCount);
     } catch (error) {
       console.error(
         "Failed to mark all notifications as read:",
@@ -122,10 +202,8 @@ function DashboardNavbar() {
         )
       );
 
-      if (!isRead) {
-        setUnreadCount((previous) =>
-          Math.max(previous - 1, 0)
-        );
+      if (!isRead && readTracker.current.markMany([notificationId]) > 0) {
+        changeUnreadCount(-1);
       }
     } catch (error) {
       console.error(
@@ -147,8 +225,13 @@ function DashboardNavbar() {
 
       await clearAllAdminNotifications();
 
+      const newlyReadCount = readTracker.current.markMany(
+        notifications
+          .filter((notification) => !notification.is_read)
+          .map((notification) => notification.id),
+      );
       setNotifications([]);
-      setUnreadCount(0);
+      changeUnreadCount(-newlyReadCount);
     } catch (error) {
       console.error(
         "Failed to clear all admin notifications:",

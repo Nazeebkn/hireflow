@@ -106,11 +106,39 @@ class SignupSerializer(serializers.ModelSerializer):
             )
 
         return value
-        
-    
 
-    
-    
+
+
+class CandidateEmailChangeSerializer(serializers.Serializer):
+
+    email = serializers.EmailField()
+
+    def validate_email(self, value):
+        email = value.strip().lower()
+        user = self.context["user"]
+
+        if email == user.email.casefold():
+            raise serializers.ValidationError(
+                "This is already your registered email."
+            )
+
+        if User.objects.filter(email__iexact=email).exclude(
+            pk=user.pk
+        ).exists():
+            raise serializers.ValidationError(
+                "An account with this email already exists."
+            )
+
+        return email
+
+
+class CandidateEmailChangeVerificationSerializer(serializers.Serializer):
+
+    token = serializers.CharField(
+        trim_whitespace=False,
+        write_only=True,
+    )
+
 
 class LoginSerializer(serializers.Serializer):
 

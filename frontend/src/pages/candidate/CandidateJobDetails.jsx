@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 
 import CandidateDashboardSidebar from "../../components/candidate/dashboard/CandidateDashboardSidebar";
+import CandidateDashboardHeader from "../../components/candidate/dashboard/CandidateDashboardHeader";
 
 import { getCandidateJobById } from "../../services/candidate/candidateJobService";
 
@@ -271,11 +272,15 @@ const CandidateJobDetails = () => {
           <CandidateDashboardSidebar />
         </div>
 
-        <main className="flex min-w-0 flex-1 items-center justify-center">
-          <p className="text-sm text-text-secondary">
-            Loading job details...
-          </p>
-        </main>
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <CandidateDashboardHeader />
+
+          <main className="flex min-w-0 flex-1 items-center justify-center">
+            <p className="text-sm text-text-secondary">
+              Loading job details...
+            </p>
+          </main>
+        </div>
       </div>
     );
   }
@@ -289,8 +294,11 @@ const CandidateJobDetails = () => {
           <CandidateDashboardSidebar />
         </div>
 
-        <main className="flex min-w-0 flex-1 items-center justify-center px-4">
-          <div className="text-center">
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <CandidateDashboardHeader />
+
+          <main className="flex min-w-0 flex-1 items-center justify-center px-4">
+            <div className="text-center">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-surface">
               <BriefcaseBusiness
                 size={24}
@@ -310,8 +318,9 @@ const CandidateJobDetails = () => {
               <ArrowLeft size={16} />
               Back to Jobs
             </button>
-          </div>
-        </main>
+            </div>
+          </main>
+        </div>
       </div>
     );
   }
@@ -331,37 +340,20 @@ const CandidateJobDetails = () => {
 
         {/* ================= TOP BAR ================= */}
 
-        <header className="shrink-0 border-b border-border bg-background">
-          <div className="flex h-12 items-center justify-between gap-3 px-4 sm:px-6 lg:px-7">
-
-            {/* Back */}
-
+        <CandidateDashboardHeader
+          subtitle={job.title}
+          leadingAction={
             <button
               type="button"
               onClick={() => navigate("/candidate/jobs")}
+              aria-label="Back to Search Jobs"
               className="flex shrink-0 items-center gap-2 text-xs font-semibold text-text-secondary transition hover:text-primary sm:text-sm"
             >
               <ArrowLeft size={16} />
-
-              <span>
-                Job Search
-              </span>
+              <span className="hidden lg:inline">Search Jobs</span>
             </button>
-
-            {/* Breadcrumb */}
-
-            <div className="hidden min-w-0 flex-1 items-center gap-2 md:flex">
-              <span className="text-text-secondary">
-                /
-              </span>
-
-              <span className="truncate text-xs font-semibold text-text sm:text-sm">
-                {job.title}
-              </span>
-            </div>
-
-          </div>
-        </header>
+          }
+        />
 
         {/* ================= SCROLL AREA ================= */}
 

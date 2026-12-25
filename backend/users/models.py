@@ -14,6 +14,22 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     email = models.EmailField(max_length=255,
                               unique=True)
+
+    pending_email = models.EmailField(
+        max_length=255,
+        blank=True,
+        null=True,
+    )
+    email_change_nonce = models.CharField(
+        max_length=64,
+        blank=True,
+        null=True,
+    )
+    google_login_email = models.EmailField(
+        max_length=255,
+        blank=True,
+        null=True,
+    )
     
     role = models.CharField( max_length=20,
                             choices=UserRole.choices,

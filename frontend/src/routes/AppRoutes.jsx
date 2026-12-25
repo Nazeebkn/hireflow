@@ -10,6 +10,7 @@ import CompanyRoutes from "./CompanyRoutes";
 import CandidateRoutes from "./CandidateRoutes";
 import AdminRoutes from "./AdminRoutes";
 import VerifyEmail from "../pages/auth/VerifyEmail";
+import VerifyEmailChange from "../pages/candidate/settings/VerifyEmailChange";
 
 
 function AppRoutes() {
@@ -46,6 +47,11 @@ function AppRoutes() {
       <Route
       path="/verify-email/:uid/:token/"
       element={<VerifyEmail />}
+    />
+
+    <Route
+      path="/candidate/settings/verify-email-change"
+      element={<VerifyEmailChange />}
     />
 
       {/* Candidate */}

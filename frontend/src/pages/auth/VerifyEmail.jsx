@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+
+import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
@@ -10,14 +11,22 @@ function VerifyEmail() {
 
   const [loading, setLoading] = useState(true);
 
+  const verificationStarted = useRef(false);
+
   useEffect(() => {
+    if (verificationStarted.current) return;
+
+    verificationStarted.current = true;
+
     const verifyEmail = async () => {
       try {
-        await api.get(
+        const response = await api.get(
           `/auth/verify-email/${uid}/${token}/`
         );
 
-        toast.success("Email verified successfully.");
+        toast.success(
+          response.data?.message || "Email verified successfully."
+        );
 
         setTimeout(() => {
           navigate("/login");

@@ -6,6 +6,28 @@ backend/.env
 frontend/.env
 .env
 *.env
+.env.*
+!.env.example
+
+# Local credentials and private keys
+credentials.json
+secrets.json
+service-account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+
+# Local logs and database backups
+*.log
+*.dump
+*.bak
+*.backup
+backup_*.json
+*_backup_*.json
+backup_*.sql
+*_backup_*.sql
 
 # Python cache
 __pycache__/
@@ -34,3 +56,10 @@ frontend/dist/
 Thumbs.db
 frontend/src/assets/ngrok-v3-stable-windows-amd64/
 frontend/src/assets/ngrok-v3-stable-windows-amd64.zip
+
+
+
+# Celery Beat runtime files
+backend/celerybeat-schedule
+backend/celerybeat-schedule-shm
+backend/celerybeat-schedule-wal

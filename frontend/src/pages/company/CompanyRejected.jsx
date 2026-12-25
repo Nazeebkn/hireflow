@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AlertCircle } from "lucide-react";
 
-import ProfileCompletionNavbar from "../../components/candidate/profile-completion/ProfileCompletionNavbar";
 import ProfileCompletionFooter from "../../components/candidate/profile-completion/ProfileCompletionFooter";
 import { getCompanyProfile } from "../../services/company/companyService";
 
@@ -46,8 +45,11 @@ function CompanyRejected() {
   return (
     <div className="flex min-h-screen flex-col bg-background">
 
-      <ProfileCompletionNavbar />
-
+<header className="border-b border-border bg-surface px-8 py-4">
+  <h1 className="text-2xl font-bold text-primary">
+    HireFlow
+  </h1>
+</header>
       <main className="flex flex-1 items-center justify-center px-6 py-10">
         <div className="w-full max-w-2xl">
 

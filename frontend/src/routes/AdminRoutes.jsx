@@ -11,6 +11,10 @@ import Candidates from "../pages/admin/Candidates";
 import CandidateDetails from "../pages/admin/CandidateDetails";
 import CandidateApplicationWorkspace from "../pages/admin/CandidateApplicationWorkspace";
 import AdminJobDetails from "../pages/admin/AdminJobDetails";
+import SubscriptionPlans from "../pages/admin/SubscriptionPlans";
+import AllCompanySubscriptions from "../pages/admin/AllCompanySubscriptions";
+import SubscriptionAnalytics from "../pages/admin/SubscriptionAnalytics";
+import SubscriptionHistory from "../pages/admin/SubscriptionHistory";
 
 function AdminRoutes() {
   return (
@@ -58,6 +62,28 @@ function AdminRoutes() {
       <Route
         path="candidates/:candidateId/applications"
         element={<CandidateApplicationWorkspace />}
+      />
+
+      <Route
+        path="subscriptions"
+        element={<SubscriptionPlans />}
+      />
+
+      {(
+        <Route
+          path="subscriptions/all-company-subscriptions"
+          element={<AllCompanySubscriptions />}
+        />
+      )}
+      {(
+        <Route
+          path="subscriptions/analytics"
+          element={<SubscriptionAnalytics />}
+        />
+      )}
+      <Route
+        path="subscriptions/history"
+        element={<SubscriptionHistory />}
       />
 
       <Route

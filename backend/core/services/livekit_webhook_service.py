@@ -2,12 +2,19 @@
 import re
 import logging
 
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 
-from django.db import transaction, IntegrityError
+from django.db import transaction
+from django.utils import timezone
 
 from company_app.models import HRInterview
-from core.models import LiveKitWebhookEvent
+from company_app.repositories.hr_interview.hr_interview_repository import (
+    HRInterviewRepository,
+)
+from company_app.services.hr_interview.hr_interview_service import (
+    HRInterviewService,
+)
+from core.services.livekit_service import LiveKitService
 
 
 logger = logging.getLogger(__name__)
@@ -42,8 +49,15 @@ class LiveKitWebhookService:
         room_name = event.room.name
         participant_identity = event.participant.identity
 
+        logger.warning(
+            "LIVEKIT WEBHOOK DEBUG | event=%s | room=%s | identity=%s",
+            event_type,
+            room_name,
+            participant_identity,
+        )
+
         room_match = re.fullmatch(
-            r"hr-interview-(\d+)",
+            r"hr-interview-(\d+)(?:-([0-9a-fA-F-]{36}))?",
             room_name,
         )
 
@@ -52,6 +66,7 @@ class LiveKitWebhookService:
             return
 
         interview_id = int(room_match.group(1))
+        room_session_id = room_match.group(2)
 
         if participant_identity.startswith("candidate-"):
             participant_type = "candidate"
@@ -71,17 +86,14 @@ class LiveKitWebhookService:
 
         with transaction.atomic():
 
-            interview = (
-                HRInterview.objects
-                .select_for_update()
-                .filter(
-                    id=interview_id,
-                    status__in=[
-                        HRInterview.InterviewStatus.SCHEDULED,
-                        HRInterview.InterviewStatus.HR_NO_SHOW,
-                    ],
-                )
-                .first()
+            interview = HRInterviewRepository.get_interview_for_update(
+                interview_id,
+                statuses=[
+                    HRInterview.InterviewStatus.SCHEDULED,
+                    HRInterview.InterviewStatus.HR_NO_SHOW,
+                    HRInterview.InterviewStatus.MISSED,
+                    HRInterview.InterviewStatus.IN_PROGRESS,
+                ],
             )
 
             if not interview:
@@ -91,15 +103,83 @@ class LiveKitWebhookService:
                 )
                 return
 
-            try:
-                with transaction.atomic():
-                    LiveKitWebhookEvent.objects.create(
-                        event_id=event_id,
-                        event_type=event_type,
-                        room_name=room_name,
+            participant_session_id = getattr(
+                event.participant,
+                "metadata",
+                "",
+            )
+            if interview.session_id is not None:
+                expected_session_id = str(interview.session_id)
+                if (
+                    room_session_id != expected_session_id
+                    or participant_session_id != expected_session_id
+                ):
+                    logger.info(
+                        "Stale HR interview session webhook ignored: "
+                        "interview_id=%s event_id=%s",
+                        interview.id,
+                        event_id,
                     )
+                    return
+            else:
+                if room_session_id is not None:
+                    logger.info(
+                        "Versioned HR interview webhook has no active session: "
+                        "interview_id=%s event_id=%s",
+                        interview.id,
+                        event_id,
+                    )
+                    return
+                earliest_session_event = interview.scheduled_at
+                if participant_type == "company":
+                    earliest_session_event -= timedelta(minutes=10)
+                # LiveKit event timestamps have whole-second precision.
+                earliest_session_event -= timedelta(seconds=1)
+                if (
+                    event_timestamp < earliest_session_event
+                    or event_timestamp > interview.scheduled_end_at
+                ):
+                    logger.info(
+                        "Out-of-window legacy HR interview webhook ignored: "
+                        "interview_id=%s event_id=%s",
+                        interview.id,
+                        event_id,
+                    )
+                    return
 
-            except IntegrityError:
+            if event_type == "participant_joined":
+                HRInterviewService.persist_disconnect_timeouts_before_join(
+                    interview,
+                    event_timestamp,
+                )
+
+            if (
+                event_type == "participant_joined"
+                and HRInterviewService.should_reject_livekit_join(
+                    interview,
+                    event_timestamp,
+                )
+            ):
+                logger.warning(
+                    "Rejecting participant join after HR interview timeout: "
+                    "interview_id=%s participant=%s event_id=%s",
+                    interview.id,
+                    participant_type,
+                    event_id,
+                )
+                transaction.on_commit(
+                    lambda: LiveKitService.remove_participant(
+                        room_name,
+                        participant_identity,
+                    )
+                )
+                return
+
+            if not HRInterviewRepository.record_livekit_webhook_event(
+                event_id=event_id,
+                event_type=event_type,
+                room_name=room_name,
+            ):
                 logger.info(
                     "Duplicate LiveKit event ignored: %s",
                     event_id,
@@ -114,6 +194,13 @@ class LiveKitWebhookService:
                 joined_field = "company_joined_at"
                 last_joined_field = "company_last_joined_at"
                 left_field = "company_left_at"
+
+            update_fields = [
+                joined_field,
+                last_joined_field,
+                left_field,
+                "updated_at",
+            ]
 
             if event_type == "participant_joined":
 
@@ -147,6 +234,70 @@ class LiveKitWebhookService:
                         event_timestamp,
                     )
 
+                for field in HRInterviewService.resolve_disconnect_on_join(
+                    interview,
+                    participant_type,
+                    event_timestamp,
+                ):
+                    if field not in update_fields:
+                        update_fields.append(field)
+
+                if HRInterviewService.update_initial_attendance_status(
+                    interview,
+                    now=timezone.now(),
+                ):
+                    update_fields.append("status")
+
+                pending_disconnects = []
+                for pending_participant in ("candidate", "company"):
+                    pending_left = getattr(
+                        interview,
+                        f"{pending_participant}_left_at",
+                    )
+                    pending_join = getattr(
+                        interview,
+                        f"{pending_participant}_last_joined_at",
+                    )
+                    if (
+                        pending_left is not None
+                        and pending_join is not None
+                        and pending_left >= pending_join
+                    ):
+                        pending_disconnects.append(
+                            (pending_participant, pending_left)
+                        )
+
+                for pending_participant, pending_left in sorted(
+                    pending_disconnects,
+                    key=lambda pending: pending[1],
+                ):
+                    disconnect_deadline = (
+                        HRInterviewService.start_disconnect_grace(
+                            interview,
+                            pending_participant,
+                            pending_left,
+                        )
+                    )
+                    if disconnect_deadline is None:
+                        continue
+
+                    update_fields.extend(
+                        getattr(
+                            interview,
+                            "_disconnect_update_fields",
+                            [],
+                        )
+                    )
+                    logger.info(
+                        "HR interview disconnect grace started: "
+                        "interview_id=%s participant=%s "
+                        "disconnected_at=%s deadline=%s",
+                        interview.id,
+                        pending_participant,
+                        pending_left.isoformat(),
+                        disconnect_deadline.isoformat(),
+                    )
+
             elif event_type == "participant_left":
 
                 last_left = getattr(
@@ -163,14 +314,39 @@ class LiveKitWebhookService:
                         left_field,
                         event_timestamp,
                     )
+                    last_joined = getattr(interview, last_joined_field)
+                    if (
+                        last_joined is not None
+                        and event_timestamp >= last_joined
+                    ):
+                        disconnect_deadline = (
+                            HRInterviewService.start_disconnect_grace(
+                                interview,
+                                participant_type,
+                                event_timestamp,
+                            )
+                        )
+                        if disconnect_deadline is not None:
+                            update_fields.extend(
+                                getattr(
+                                    interview,
+                                    "_disconnect_update_fields",
+                                    [],
+                                )
+                            )
+                            logger.info(
+                                "HR interview disconnect grace started: "
+                                "interview_id=%s participant=%s "
+                                "disconnected_at=%s deadline=%s",
+                                interview.id,
+                                participant_type,
+                                event_timestamp.isoformat(),
+                                disconnect_deadline.isoformat(),
+                            )
 
-            interview.save(
-                update_fields=[
-                    joined_field,
-                    last_joined_field,
-                    left_field,
-                    "updated_at",
-                ]
+            HRInterviewRepository.save_interview(
+                interview,
+                update_fields=update_fields,
             )
 
         logger.info(
@@ -180,4 +356,3 @@ class LiveKitWebhookService:
             event_type,
             event_id,
         )
-    

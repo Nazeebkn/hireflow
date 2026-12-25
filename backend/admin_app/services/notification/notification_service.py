@@ -1,6 +1,9 @@
 from admin_app.repositories.notification.notification_repository import (
     AdminNotificationRepository,
 )
+from core.services.notification_broadcast_service import (
+    publish_notification_on_commit,
+)
 
 
 class AdminNotificationService:
@@ -10,6 +13,7 @@ class AdminNotificationService:
         notification_type,
         title,
         message,
+        action_url="",
     ):
         admins = (
             AdminNotificationRepository
@@ -26,9 +30,10 @@ class AdminNotificationService:
                     notification_type=notification_type,
                     title=title,
                     message=message,
+                    action_url=action_url,
                 )
             )
-
+            publish_notification_on_commit(notification)
             notifications.append(notification)
 
         return notifications

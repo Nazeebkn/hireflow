@@ -40,6 +40,24 @@ class HRInterviewReportSerializer(serializers.ModelSerializer):
         max_length=3000,
     )
 
+    strengths = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        allow_null=False,
+        trim_whitespace=True,
+        min_length=10,
+        max_length=2000,
+    )
+
+    areas_for_improvement = serializers.CharField(
+        required=True,
+        allow_blank=False,
+        allow_null=False,
+        trim_whitespace=True,
+        min_length=10,
+        max_length=2000,
+    )
+
     additional_notes = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -58,6 +76,8 @@ class HRInterviewReportSerializer(serializers.ModelSerializer):
             "communication_rating",
             "problem_solving_rating",
             "feedback",
+            "strengths",
+            "areas_for_improvement",
             "additional_notes",
         ]
 
@@ -98,6 +118,35 @@ class HRInterviewReportSerializer(serializers.ModelSerializer):
         if not re.search(r"[A-Za-z]", value):
             raise serializers.ValidationError(
                 "Additional notes must contain meaningful text."
+            )
+
+        return value
+
+    def validate_strengths(self, value):
+        return self._validate_candidate_facing_text(value, "Strengths")
+
+    def validate_areas_for_improvement(self, value):
+        return self._validate_candidate_facing_text(
+            value,
+            "Areas for improvement",
+        )
+
+    @staticmethod
+    def _validate_candidate_facing_text(value, label):
+        value = value.strip()
+
+        if not re.fullmatch(
+            r"[A-Za-z0-9 .,!?'\u0022():;/\-]+",
+            value,
+        ):
+            raise serializers.ValidationError(
+                "Only English letters, numbers, spaces, "
+                "and standard punctuation are allowed."
+            )
+
+        if not re.search(r"[A-Za-z]", value):
+            raise serializers.ValidationError(
+                f"{label} must contain meaningful text."
             )
 
         return value

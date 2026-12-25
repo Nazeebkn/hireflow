@@ -1,4 +1,7 @@
 import { Route } from "react-router-dom";
+import ProtectedRoute from "./ProtectedRoute";
+import CompanySubscriptionHistory from "../pages/company/CompanySubscriptionHistory";
+import CompanySubscriptionPlans from "../pages/company/CompanySubscriptionPlans";
 
 import CompanyProfileCompletion from "../pages/company/CompanyProfileCompletion";
 import PendingApproval from "../pages/company/PendingApproval";
@@ -36,6 +39,17 @@ function CompanyRoutes() {
         path="/company/dashboard"
         element={<CompanyDashboard />}
       />
+
+      <Route element={<ProtectedRoute allowedRole="COMPANY" />}>
+        <Route
+          path="/company/subscription"
+          element={<CompanySubscriptionPlans />}
+        />
+        <Route
+          path="/company/subscription/history"
+          element={<CompanySubscriptionHistory />}
+        />
+      </Route>
 
       <Route
         path="/company/jobs"

@@ -1,13 +1,19 @@
+import logging
+
+from redis.exceptions import RedisError
+
 from django.conf import settings
 from django.core.mail import send_mail
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .serializers import (
+    CandidateEmailChangeSerializer,
+    CandidateEmailChangeVerificationSerializer,
     ForgotPasswordSerializer,
     GoogleLoginSerializer,
     GoogleSignupSerializer,
@@ -17,6 +23,9 @@ from .serializers import (
     SignupSerializer,
 )
 from .services.auth_service import AuthService
+from .permissions import IsCandidate
+from .services.websocket_ticket_service import WebSocketTicketService
+logger = logging.getLogger(__name__)
 
 
 class SignupAPIView(APIView):
@@ -98,7 +107,88 @@ class ProfileAPIView(APIView):
         return Response({
             "email": request.user.email,
             "role": request.user.role,
+            "pending_email": request.user.pending_email,
         })
+
+
+class CandidateEmailChangeAPIView(APIView):
+
+    permission_classes = [IsAuthenticated, IsCandidate]
+
+    def post(self, request):
+        serializer = CandidateEmailChangeSerializer(
+            data=request.data,
+            context={"user": request.user},
+        )
+        serializer.is_valid(raise_exception=True)
+
+        pending_email = AuthService.request_candidate_email_change(
+            request.user,
+            serializer.validated_data["email"],
+        )
+
+        return Response(
+            {
+                "message": "Verification email sent.",
+                "pending_email": pending_email,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class CandidateEmailChangeVerificationAPIView(APIView):
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = CandidateEmailChangeVerificationSerializer(
+            data=request.data
+        )
+        serializer.is_valid(raise_exception=True)
+
+        user = AuthService.verify_candidate_email_change(
+            serializer.validated_data["token"],
+        )
+
+        return Response(
+            {
+                "message": "Email address updated successfully.",
+                "email": user.email,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class NotificationWebSocketTicketAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        try:
+            ticket = WebSocketTicketService.issue_ticket(
+                request.user,
+                request.auth,
+            )
+        except (RedisError, RuntimeError):
+            logger.exception(
+                "Unable to issue a notification WebSocket ticket for user %s.",
+                request.user.pk,
+            )
+            return Response(
+                {
+                    "message": (
+                        "Real-time notifications are temporarily unavailable."
+                    )
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        return Response(
+            {
+                "ticket": ticket,
+                "expires_in": settings.NOTIFICATION_WS_TICKET_TTL,
+            },
+            status=status.HTTP_200_OK,
+        )
         
         
         

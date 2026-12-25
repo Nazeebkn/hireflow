@@ -56,6 +56,11 @@ from candidate_app.candidate_views.hr_interview.candidate_hr_interview_views imp
     CandidateHRInterviewTokenAPIView,
     CandidateContactCompanyAPIView,
 )
+from candidate_app.candidate_views.offer_letter.candidate_offer_letter_views import (
+    CandidateOfferDetailAPIView,
+    CandidateOfferListAPIView,
+    CandidateOfferPDFAPIView,
+)
 
 urlpatterns = [
 
@@ -291,5 +296,21 @@ urlpatterns = [
         "hr-interviews/<int:interview_id>/contact-company/",
         CandidateContactCompanyAPIView.as_view(),
         name="candidate-contact-company",
+    ),
+
+    path(
+        "offers/",
+        CandidateOfferListAPIView.as_view(),
+        name="candidate-offer-list",
+    ),
+    path(
+        "offers/<int:offer_id>/",
+        CandidateOfferDetailAPIView.as_view(),
+        name="candidate-offer-detail",
+    ),
+    path(
+        "offers/<int:offer_id>/pdf/",
+        CandidateOfferPDFAPIView.as_view(),
+        name="candidate-offer-pdf",
     ),
 ]

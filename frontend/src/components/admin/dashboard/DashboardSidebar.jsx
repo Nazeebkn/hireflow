@@ -1,6 +1,6 @@
 
 import { useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 
 import {
   LayoutDashboard,
@@ -8,11 +8,12 @@ import {
   Building,
   Users,
   CreditCard,
-  Settings,
   LogOut,
   X,
   Loader2,
   AlertCircle,
+  BarChart3,
+  ChevronDown,
 } from "lucide-react";
 
 import { logout } from "../../../services/api";
@@ -43,16 +44,30 @@ const sidebarItems = [
     icon: CreditCard,
     path: "/admin/subscriptions",
   },
-  {
-    label: "Settings",
-    icon: Settings,
-    path: "/admin/settings",
-  },
+  // {
+  //   label: "Settings",
+  //   icon: Settings,
+  //   path: "/admin/settings",
+  // },
 ];
 
-function DashboardSidebar() {
+function DashboardSidebar({ mobileSidebarOpen, onMobileClose }) {
+  const isMobileSidebarControlled =
+    typeof mobileSidebarOpen === "boolean";
+  const mobileSidebarVisibilityClass = isMobileSidebarControlled
+    ? mobileSidebarOpen
+      ? "translate-x-0"
+      : "-translate-x-full"
+    : "";
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [subscriptionsOpen, setSubscriptionsOpen] = useState(false);
+  const location = useLocation();
+  const subscriptionsSubmenuActive = location.pathname.startsWith(
+    "/admin/subscriptions/"
+  );
+  const subscriptionsExpanded =
+    subscriptionsOpen || subscriptionsSubmenuActive;
 
   const handleLogoutClick = () => {
     setShowLogoutModal(true);
@@ -74,7 +89,19 @@ function DashboardSidebar() {
 
   return (
     <>
-      <aside className="fixed left-0 top-0 flex h-screen w-72 flex-col border-r border-border bg-surface">
+      {mobileSidebarOpen === true && (
+        <button
+          type="button"
+          aria-label="Close admin navigation"
+          onClick={onMobileClose}
+          className="fixed inset-0 z-30 bg-black/30 md:hidden"
+        />
+      )}
+      {(
+        <aside
+          id="admin-sidebar-navigation"
+          className={`fixed left-0 top-0 z-40 flex h-screen w-72 flex-col border-r border-border bg-surface transition-transform duration-200 md:translate-x-0 ${mobileSidebarVisibilityClass}`}
+        >
         {/* LOGO */}
         <div className="border-b border-border p-6">
           <h1 className="text-2xl font-bold text-primary">
@@ -91,24 +118,107 @@ function DashboardSidebar() {
           {sidebarItems.map((item) => {
             const Icon = item.icon;
 
-            return (
-              <NavLink
-                key={item.path}
-                to={item.path}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-xl px-4 py-3 transition ${
-                    isActive
-                      ? "bg-primary text-white"
-                      : "text-text-secondary hover:bg-background"
-                  }`
-                }
-              >
-                <Icon size={20} />
+            if (item.label === "Subscriptions") {
+              return (
+                <div key={item.path} className="space-y-1">
+                  <NavLink
+                    to={item.path}
+                    end
+                    aria-expanded={subscriptionsExpanded}
+                    aria-controls="admin-subscriptions-submenu"
+                    onClick={() => {
+                      setSubscriptionsOpen(!subscriptionsExpanded);
+                      onMobileClose?.();
+                    }}
+                    className={({ isActive }) =>
+                      `flex items-center gap-3 rounded-xl px-4 py-3 transition ${
+                        isActive || subscriptionsSubmenuActive
+                          ? "bg-primary text-white"
+                          : "text-text-secondary hover:bg-background"
+                      }`
+                    }
+                  >
+                    <Icon size={20} />
+                    <span className="font-medium">{item.label}</span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className={`ml-auto transition-transform ${
+                        subscriptionsExpanded ? "rotate-180" : ""
+                      }`}
+                      size={17}
+                    />
+                  </NavLink>
 
-                <span className="font-medium">
-                  {item.label}
-                </span>
-              </NavLink>
+                  {subscriptionsExpanded && (
+                    <div
+                      id="admin-subscriptions-submenu"
+                      className="ml-5 space-y-1 border-l border-border py-1 pl-3"
+                    >
+                      <NavLink
+                        to="/admin/subscriptions/all-company-subscriptions"
+                        onClick={onMobileClose}
+                        className={({ isActive }) =>
+                          `block rounded-lg px-3 py-2 text-sm transition ${
+                            isActive
+                              ? "bg-primary/10 font-semibold text-primary"
+                              : "text-text-secondary hover:bg-background hover:text-text"
+                          }`
+                        }
+                      >
+                        All Company Subscriptions
+                      </NavLink>
+                      <NavLink
+                        to="/admin/subscriptions/analytics"
+                        onClick={onMobileClose}
+                        className={({ isActive }) =>
+                          `flex items-center gap-2 rounded-lg px-3 py-2 text-sm transition ${
+                            isActive
+                              ? "bg-primary/10 font-semibold text-primary"
+                              : "text-text-secondary hover:bg-background hover:text-text"
+                          }`
+                        }
+                      >
+                        <BarChart3 aria-hidden="true" size={16} />
+                        Subscription Analytics
+                      </NavLink>
+                      <NavLink
+                        to="/admin/subscriptions/history"
+                        onClick={onMobileClose}
+                        className={({ isActive }) =>
+                          `block rounded-lg px-3 py-2 text-sm transition ${
+                            isActive
+                              ? "bg-primary/10 font-semibold text-primary"
+                              : "text-text-secondary hover:bg-background hover:text-text"
+                          }`
+                        }
+                      >
+                        History
+                      </NavLink>
+                    </div>
+                  )}
+                </div>
+              );
+            }
+
+            return (
+              (
+                <NavLink
+                  key={item.path}
+                  to={item.path}
+                  onClick={onMobileClose}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 rounded-xl px-4 py-3 transition ${
+                      isActive
+                        ? "bg-primary text-white"
+                        : "text-text-secondary hover:bg-background"
+                    }`
+                  }
+                >
+                  <Icon size={20} />
+
+                  <span className="font-medium">{item.label}</span>
+                </NavLink>
+              )
             );
           })}
         </nav>
@@ -127,7 +237,8 @@ function DashboardSidebar() {
             </span>
           </button>
         </div>
-      </aside>
+        </aside>
+      )}
 
       {/* LOGOUT CONFIRMATION MODAL */}
       {showLogoutModal && (

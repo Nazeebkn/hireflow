@@ -6,6 +6,7 @@ from candidate_app.models import (
     CandidateSkill,
 )
 from company_app.models import JobApplication
+from company_app.models import OfferLetter
 
 
 class CandidateDashboardRepository:
@@ -74,7 +75,13 @@ class CandidateDashboardRepository:
     # Offers
     @staticmethod
     def get_offer_count(profile):
-        return JobApplication.objects.filter(
+        return OfferLetter.objects.filter(
             candidate=profile,
-            status=JobApplication.ApplicationStatus.SELECTED,
+            status__in=(
+                OfferLetter.OfferStatus.SENT,
+                OfferLetter.OfferStatus.ACCEPTED,
+                OfferLetter.OfferStatus.DECLINED,
+                OfferLetter.OfferStatus.EXPIRED,
+            ),
+            sent_at__isnull=False,
         ).count()

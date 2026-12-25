@@ -26,6 +26,8 @@ const clearAuthData = () => {
     localStorage.removeItem(key);
     sessionStorage.removeItem(key);
   });
+
+  window.dispatchEvent(new Event("hireflow:auth-changed"));
 };
 
 const redirectToLogin = () => {
@@ -48,6 +50,7 @@ api.interceptors.request.use((config) => {
     "/auth/forgot-password/",
     "/auth/reset-password/",
     "/auth/token/refresh/",
+    "/auth/candidate/email-change/verify/",
   ];
 
   const shouldSkipToken = authRoutes.some((route) =>
@@ -76,10 +79,16 @@ api.interceptors.response.use(
       "/auth/token/refresh/"
     );
 
+    const isEmailChangeVerificationRequest =
+      originalRequest.url?.startsWith(
+        "/auth/candidate/email-change/verify/"
+      );
+
     if (
       error.response?.status !== 401 ||
       originalRequest._retry ||
-      isRefreshRequest
+      isRefreshRequest ||
+      isEmailChangeVerificationRequest
     ) {
       return Promise.reject(error);
     }

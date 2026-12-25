@@ -49,9 +49,11 @@ import CareerDetailsStep from "../../components/candidate/profile-completion/Car
 import ResumePreferenceStep from "../../components/candidate/profile-completion/ResumePreferenceStep";
 import StepNavigation from "../../components/candidate/profile-completion/StepNavigation";
 import ProfileCompletionFooter from "../../components/candidate/profile-completion/ProfileCompletionFooter";
+import { useCandidateProfile } from "../../components/candidate/profile/candidateProfileState";
 import FullScreenLoader from "../../components/common/FullScreenLoader";
 
 function ProfileCompletion() {
+  const { setCandidateProfile } = useCandidateProfile();
   const [currentStep, setCurrentStep] = useState(1);
   const [profileCreated, setProfileCreated] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -99,20 +101,23 @@ function ProfileCompletion() {
   useEffect(() => {
     const checkProfile = async () => {
       try {
-        await getCandidateProfile();
+        const profile = await getCandidateProfile();
 
+        setCandidateProfile(profile);
         setProfileCreated(true);
       } catch (error) {
         if (error.response?.status === 404) {
+          setCandidateProfile(null);
           setProfileCreated(false);
         } else {
+          setCandidateProfile(null);
           console.error("PROFILE CHECK ERROR:", error);
         }
       }
     };
 
     checkProfile();
-  }, []);
+  }, [setCandidateProfile]);
 
   /*
    * Common backend error message extractor.
@@ -492,11 +497,13 @@ function ProfileCompletion() {
   Object.fromEntries(payload.entries())
 );
 
-    if (profileCreated) {
-      await updateCandidateProfile(payload);
-    } else {
-      await createCandidateProfile(payload);
+    const savedProfile = profileCreated
+      ? await updateCandidateProfile(payload)
+      : await createCandidateProfile(payload);
 
+    setCandidateProfile(savedProfile);
+
+    if (!profileCreated) {
       setProfileCreated(true);
     }
   };

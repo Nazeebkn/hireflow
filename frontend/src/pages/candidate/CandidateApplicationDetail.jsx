@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { toast } from "sonner";
 
 import {
     ArrowLeft,
-    Bell,
     BriefcaseBusiness,
     Building2,
     CalendarDays,
     Check,
     CheckCircle2,
     Circle,
+    Download,
     FileText,
     HelpCircle,
     Lightbulb,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 
 import CandidateDashboardSidebar from "../../components/candidate/dashboard/CandidateDashboardSidebar";
+import CandidateDashboardHeader from "../../components/candidate/dashboard/CandidateDashboardHeader";
 
 import {
     getCandidateApplicationById,
@@ -28,22 +30,36 @@ import {
 
 import {
     getCandidateHRInterviews,
+    contactCompanyForHRInterview,
 } from "../../services/candidate/candidateHRInterviewService";
+import {
+    getHRInterviewJoinState,
+    shouldShowCandidateContactCompany,
+} from "../shared/hr-interview/hrInterviewState.js";
+import {
+    getCandidateOfferPDF,
+    getCandidateOffers,
+} from "../../services/candidate/candidateOfferLetterService";
+import CandidateOfferLetterViewer from "../../components/candidate/offer-letter/CandidateOfferLetterViewer";
 
 
 const CandidateApplicationDetail = () => {
     const { applicationId } = useParams();
     const navigate = useNavigate();
+    const location = useLocation();
 
     const [application, setApplication] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState("");
 
-    const [activeTab, setActiveTab] = useState("overview");
+    const [activeTab, setActiveTab] = useState(
+        location.state?.activeTab === "activity" ? "activity" : "overview"
+    );
 
     const [resumeReport, setResumeReport] = useState(null);
     const [resumeReportLoading, setResumeReportLoading] = useState(false);
     const [resumeReportError, setResumeReportError] = useState("");
+    const resumeReportRequestInFlightRef = useRef(false);
 
     const [interviewCountdown, setInterviewCountdown] = useState("");
     const [startingInterview, setStartingInterview] = useState(false);
@@ -59,6 +75,57 @@ const CandidateApplicationDetail = () => {
     const [hrInterviewError, setHrInterviewError] = useState("");
     const [hrInterviewCountdown, setHrInterviewCountdown] = useState("");
     const [hrInterviewJoinAvailable, setHrInterviewJoinAvailable] = useState(false);
+    const [hrInterviewPhase, setHrInterviewPhase] = useState("inactive");
+    const [showContactCompanyModal, setShowContactCompanyModal] = useState(false);
+    const [sendingContactCompanyEmail, setSendingContactCompanyEmail] = useState(false);
+    const [contactCompanyEmailSent, setContactCompanyEmailSent] = useState(false);
+
+    const [candidateOffer, setCandidateOffer] = useState(null);
+    const [offerLoading, setOfferLoading] = useState(true);
+    const [offerError, setOfferError] = useState("");
+    const [offerRetryCount, setOfferRetryCount] = useState(0);
+    const [offerViewerId, setOfferViewerId] = useState(null);
+    const [downloadingOffer, setDownloadingOffer] = useState(false);
+    const candidateOfferStatusRef = useRef(null);
+    // Order dashboard responses so an older poll cannot restore expired actions.
+    const hrInterviewRequestVersionRef = useRef(0);
+    const fetchHRInterviewRef = useRef(null);
+
+    const offerHasBeenSent = Boolean(
+        candidateOffer &&
+        Number(candidateOffer.application_id) === Number(applicationId) &&
+        candidateOffer.status === "SENT" &&
+        candidateOffer.sent_at &&
+        candidateOffer.pdf_available
+    );
+    const applicationOffer =
+        candidateOffer &&
+        Number(candidateOffer.application_id) === Number(applicationId)
+            ? candidateOffer
+            : null;
+    const getOfferStatusMessage = () => {
+        if (offerLoading) {
+            return "Checking the latest Offer Letter status...";
+        }
+        if (offerError) {
+            return "We could not verify your Offer Letter status. Please retry.";
+        }
+        if (applicationOffer?.status === "SENT") {
+            return offerHasBeenSent
+                ? "Your Offer Letter has been sent. Please check your registered email inbox. You can view the offer letter here."
+                : "The company reports that your Offer Letter was sent. Please check your registered email inbox; the online copy is currently unavailable.";
+        }
+        if (applicationOffer?.status === "ACCEPTED") {
+            return "Your Offer Letter has been accepted.";
+        }
+        if (applicationOffer?.status === "DECLINED") {
+            return "The Offer Letter is marked as declined. Please contact the company if you need assistance.";
+        }
+        if (applicationOffer?.status === "EXPIRED") {
+            return "The Offer Letter has expired. Please contact the company for next steps.";
+        }
+        return "You have successfully passed the HR interview. Your Offer Letter will be sent by the company soon.";
+    };
 
 
     // =========================================================
@@ -80,9 +147,23 @@ const CandidateApplicationDetail = () => {
 // RECRUITMENT PIPELINE
 // =========================================================
 
+const hrHiringDecision =
+    hrInterview?.report_status === "SUBMITTED" &&
+    ["HIRED", "REJECTED"].includes(hrInterview.result)
+        ? hrInterview.result
+        : null;
+
 const effectiveApplicationStatus = useMemo(() => {
     if (!application) {
         return null;
+    }
+
+    if (hrHiringDecision === "HIRED") {
+        return "SELECTED";
+    }
+
+    if (hrHiringDecision === "REJECTED") {
+        return "REJECTED";
     }
 
     // AI Interview completed:
@@ -101,6 +182,7 @@ const effectiveApplicationStatus = useMemo(() => {
 }, [
     application,
     interviewReport,
+    hrHiringDecision,
 ]);
 
 
@@ -270,15 +352,85 @@ const pipelineStages = useMemo(() => {
         fetchApplication();
     }, [applicationId]);
 
+    useEffect(() => {
+        let isMounted = true;
+        let requestInFlight = false;
+
+        const fetchOffer = async (showLoading = false) => {
+            if (requestInFlight) return;
+            requestInFlight = true;
+            if (showLoading) setOfferLoading(true);
+            try {
+                const response = await getCandidateOffers(applicationId);
+                const offers = Array.isArray(response)
+                    ? response
+                    : Array.isArray(response?.results)
+                        ? response.results
+                        : [];
+                const matchingOffer = offers.find(
+                    (item) =>
+                        Number(item.application_id) === Number(applicationId)
+                ) || null;
+
+                if (isMounted) {
+                    setCandidateOffer(matchingOffer);
+                    candidateOfferStatusRef.current = matchingOffer?.status || null;
+                    setOfferError("");
+                }
+            } catch (offerFetchError) {
+                console.error(
+                    "Failed to fetch candidate offer:",
+                    offerFetchError?.response?.data || offerFetchError
+                );
+                if (isMounted) {
+                    setCandidateOffer(null);
+                    setOfferError(
+                        offerFetchError?.response?.data?.detail ||
+                        offerFetchError?.response?.data?.message ||
+                        "Unable to check for an offer letter."
+                    );
+                }
+            } finally {
+                if (isMounted) {
+                    setOfferLoading(false);
+                }
+                requestInFlight = false;
+            }
+        };
+
+        candidateOfferStatusRef.current = null;
+        void fetchOffer(true);
+        const pollInterval = hrHiringDecision === "HIRED"
+            ? window.setInterval(() => {
+                if (
+                    !["SENT", "ACCEPTED", "DECLINED", "EXPIRED"].includes(
+                        candidateOfferStatusRef.current,
+                    )
+                ) {
+                    void fetchOffer();
+                }
+            }, 15000)
+            : null;
+
+        return () => {
+            isMounted = false;
+            if (pollInterval !== null) {
+                window.clearInterval(pollInterval);
+            }
+        };
+    }, [applicationId, offerRetryCount, hrHiringDecision]);
+
 
     // =========================================================
     // FETCH CANDIDATE HR INTERVIEW
     // =========================================================
 
     useEffect(() => {
+        // Ignore older poll responses after a newer backend state is requested.
         let isMounted = true;
 
         const fetchHRInterview = async (showLoading = false) => {
+            const requestVersion = ++hrInterviewRequestVersionRef.current;
             try {
                 if (isMounted) {
                     if (showLoading) {
@@ -298,7 +450,10 @@ const pipelineStages = useMemo(() => {
                     (item) => Number(item.application_id) === Number(applicationId)
                 ) || null;
 
-                if (isMounted) {
+                if (
+                    isMounted &&
+                    requestVersion === hrInterviewRequestVersionRef.current
+                ) {
                     setHrInterview(matchingInterview);
                 }
             } catch (error) {
@@ -307,7 +462,10 @@ const pipelineStages = useMemo(() => {
                     error?.response?.data || error
                 );
 
-                if (isMounted) {
+                if (
+                    isMounted &&
+                    requestVersion === hrInterviewRequestVersionRef.current
+                ) {
                     setHrInterviewError(
                         error?.response?.data?.detail ||
                         error?.response?.data?.message ||
@@ -315,12 +473,16 @@ const pipelineStages = useMemo(() => {
                     );
                 }
             } finally {
-                if (isMounted) {
+                if (
+                    isMounted &&
+                    requestVersion === hrInterviewRequestVersionRef.current
+                ) {
                     setHrInterviewLoading(false);
                 }
             }
         };
 
+        fetchHRInterviewRef.current = fetchHRInterview;
         fetchHRInterview(true);
 
         // Refresh periodically without replacing the current UI with a loader.
@@ -331,19 +493,58 @@ const pipelineStages = useMemo(() => {
 
         return () => {
             isMounted = false;
+            hrInterviewRequestVersionRef.current += 1;
             clearInterval(refreshInterval);
         };
     }, [applicationId]);
+
+    // Refresh from the backend at the persisted company deadline, not a local timer.
+    // ===== START: PART 3 - CANDIDATE PARTICIPANT DEADLINE REFRESH =====
+    useEffect(() => {
+        const candidateDeadline = Date.parse(
+            hrInterview?.candidate_disconnect_deadline || "",
+        );
+        const companyDeadline = Date.parse(
+            hrInterview?.company_disconnect_deadline || "",
+        );
+        const deadlines = [candidateDeadline, companyDeadline].filter(
+            Number.isFinite
+        );
+        if (deadlines.length === 0) return undefined;
+
+        const nextDeadline = deadlines
+            .filter((deadline) => deadline > Date.now())
+            .sort((left, right) => left - right)[0];
+        if (!Number.isFinite(nextDeadline)) return undefined;
+
+        const timeout = window.setTimeout(
+            () => fetchHRInterviewRef.current?.(false),
+            Math.max(0, nextDeadline - Date.now()),
+        );
+        return () => window.clearTimeout(timeout);
+    }, [
+        hrInterview?.candidate_disconnect_deadline,
+        hrInterview?.company_disconnect_deadline,
+    ]);
+    // ===== END: PART 3 - CANDIDATE PARTICIPANT DEADLINE REFRESH =====
 
 
     // =========================================================
     // FETCH RESUME SCREENING REPORT
     // =========================================================
 
-    const fetchResumeReport = async () => {
+    const fetchResumeReport = useCallback(async (silent = false) => {
+        if (resumeReportRequestInFlightRef.current) {
+            return;
+        }
+
+        resumeReportRequestInFlightRef.current = true;
+
         try {
-            setResumeReportLoading(true);
-            setResumeReportError("");
+            if (!silent) {
+                setResumeReportLoading(true);
+                setResumeReportError("");
+            }
 
             const applicationDetails =
                 await getCandidateApplicationById(
@@ -384,6 +585,7 @@ const pipelineStages = useMemo(() => {
                     applicationId
                 );
 
+            setResumeReportError("");
             setResumeReport(data.screening);
 
         } catch {
@@ -397,9 +599,33 @@ const pipelineStages = useMemo(() => {
             );
 
         } finally {
-            setResumeReportLoading(false);
+            if (!silent) {
+                setResumeReportLoading(false);
+            }
+            resumeReportRequestInFlightRef.current = false;
         }
-    };
+    }, [applicationId]);
+
+    useEffect(() => {
+        if (
+            activeTab !== "resume" ||
+            application?.resume_screening_status !== "PROCESSING" ||
+            resumeReport
+        ) {
+            return undefined;
+        }
+
+        const pollInterval = window.setInterval(() => {
+            void fetchResumeReport(true);
+        }, 3000);
+
+        return () => window.clearInterval(pollInterval);
+    }, [
+        activeTab,
+        application?.resume_screening_status,
+        fetchResumeReport,
+        resumeReport,
+    ]);
 
 
     // =========================================================
@@ -701,6 +927,13 @@ const pipelineStages = useMemo(() => {
     // =========================================================
 
     const getStageDescription = (status) => {
+        if (
+            hrHiringDecision &&
+            ["SELECTED", "REJECTED"].includes(status)
+        ) {
+            return "Your submitted HR interview report contains the company's decision and feedback.";
+        }
+
         const descriptions = {
             APPLIED:
                 "Your application has been successfully submitted to the company.",
@@ -769,6 +1002,36 @@ const pipelineStages = useMemo(() => {
                 "Unable to share application:",
                 error
             );
+        }
+    };
+
+    const handleDownloadOffer = async () => {
+        if (!offerHasBeenSent || downloadingOffer) {
+            return;
+        }
+
+        try {
+            setDownloadingOffer(true);
+            const pdfBlob = await getCandidateOfferPDF(
+                candidateOffer.id,
+                true,
+                applicationId,
+            );
+            const objectUrl = URL.createObjectURL(pdfBlob);
+            const downloadLink = document.createElement("a");
+            downloadLink.href = objectUrl;
+            downloadLink.download = `offer-letter-${candidateOffer.id}.pdf`;
+            document.body.appendChild(downloadLink);
+            downloadLink.click();
+            downloadLink.remove();
+            window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+        } catch (downloadError) {
+            toast.error(
+                downloadError?.response?.data?.detail ||
+                "Unable to download your offer letter. Please try again."
+            );
+        } finally {
+            setDownloadingOffer(false);
         }
     };
 
@@ -847,59 +1110,187 @@ const pipelineStages = useMemo(() => {
 
     // =========================================================
     // HR INTERVIEW JOIN WINDOW COUNTDOWN
-    // Join becomes available 10 minutes before scheduled time.
     // =========================================================
 
     useEffect(() => {
-        if (
-    !hrInterview ||
-    !["SCHEDULED", "HR_NO_SHOW"].includes(hrInterview.status)
-) {
+        let interval = null;
+        const initialTimer = window.setTimeout(() => {
+        if (!hrInterview) {
             setHrInterviewCountdown("");
             setHrInterviewJoinAvailable(false);
+            setHrInterviewPhase("inactive");
             return;
         }
 
-        const scheduledTime = new Date(hrInterview.scheduled_at).getTime();
+        // Final statuses come from the backend.
+        // Do not derive MISSED or HR_NO_SHOW from the countdown.
+        if (["HR_NO_SHOW", "MISSED"].includes(hrInterview.status)) {
+            setHrInterviewCountdown("");
+            setHrInterviewJoinAvailable(false);
+            setHrInterviewPhase("ended");
+            return;
+        }
+
+        // ===== START: PART 3 - CANDIDATE RECOVERY REJOIN =====
+        // Scheduled joins remain separate from backend-authorized IN_PROGRESS recovery joins.
+        if (
+            !["SCHEDULED", "IN_PROGRESS"].includes(hrInterview.status)
+        ) {
+            setHrInterviewCountdown("");
+            setHrInterviewJoinAvailable(false);
+            setHrInterviewPhase("inactive");
+            return;
+        }
+        // ===== END: PART 3 - CANDIDATE RECOVERY REJOIN =====
+
+        const scheduledTime = new Date(
+            hrInterview.scheduled_at
+        ).getTime();
 
         if (Number.isNaN(scheduledTime)) {
             setHrInterviewCountdown("");
             setHrInterviewJoinAvailable(false);
+            setHrInterviewPhase("inactive");
             return;
         }
 
-        const joinAvailableAt = scheduledTime - (10 * 60 * 1000);
+        const graceDeadline = scheduledTime + 5 * 60 * 1000;
 
-        const updateJoinWindow = () => {
-            const difference = joinAvailableAt - Date.now();
+        const formatTime = (milliseconds) => {
+            const totalSeconds = Math.max(
+                0,
+                Math.ceil(milliseconds / 1000)
+            );
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = totalSeconds % 60;
 
-            if (difference <= 0) {
-                setHrInterviewJoinAvailable(true);
-                setHrInterviewCountdown("You can join the interview now.");
-                return;
-            }
+            return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+        };
 
-            setHrInterviewJoinAvailable(false);
-
-            const totalSeconds = Math.floor(difference / 1000);
+        const formatUntilStart = (milliseconds) => {
+            const totalSeconds = Math.max(
+                0,
+                Math.ceil(milliseconds / 1000)
+            );
             const days = Math.floor(totalSeconds / 86400);
             const hours = Math.floor((totalSeconds % 86400) / 3600);
             const minutes = Math.floor((totalSeconds % 3600) / 60);
             const seconds = totalSeconds % 60;
 
-            const timeText = days > 0
+            return days > 0
                 ? `${days}d ${String(hours).padStart(2, "0")}h ${String(minutes).padStart(2, "0")}m`
                 : `${String(hours).padStart(2, "0")}h ${String(minutes).padStart(2, "0")}m ${String(seconds).padStart(2, "0")}s`;
-
-            setHrInterviewCountdown(`Join will be available in ${timeText}.`);
         };
 
+        // ===== START: PART 3 - CANDIDATE IN-PROGRESS RECOVERY COUNTDOWN =====
+        // Respect backend disconnect eligibility before offering the initial join window.
+        const updateJoinWindow = () => {
+            const now = Date.now();
+            const joinState = getHRInterviewJoinState(
+                hrInterview,
+                "candidate",
+                now
+            );
+
+            if (joinState.canRejoin) {
+                setHrInterviewPhase("rejoin");
+                setHrInterviewJoinAvailable(true);
+                const candidateDeadline = Date.parse(
+                    hrInterview.candidate_disconnect_deadline || ""
+                );
+                if (
+                    hrInterview.status === "IN_PROGRESS" &&
+                    hrInterview.can_rejoin === true &&
+                    Number.isFinite(candidateDeadline)
+                ) {
+                    setHrInterviewCountdown(
+                        `Reconnection window remaining: ${formatTime(
+                            candidateDeadline - now
+                        )}`
+                    );
+                } else {
+                    setHrInterviewCountdown(
+                        joinState.scheduledEndAt === null
+                            ? ""
+                            : `Scheduled interview ends in ${formatTime(joinState.scheduledEndAt - now)}`
+                    );
+                }
+                return;
+            }
+
+            if (now < scheduledTime) {
+                setHrInterviewPhase("waiting");
+                setHrInterviewJoinAvailable(false);
+                setHrInterviewCountdown(
+                    `Interview starts in ${formatUntilStart(scheduledTime - now)}`
+                );
+            } else if (joinState.canJoinInitial) {
+                setHrInterviewPhase("grace");
+                setHrInterviewJoinAvailable(true);
+                setHrInterviewCountdown(
+                    `Grace period remaining: ${formatTime(graceDeadline - now)}`
+                );
+            } else {
+                setHrInterviewPhase("ended");
+                setHrInterviewJoinAvailable(false);
+                setHrInterviewCountdown("");
+            }
+        };
+        // ===== END: PART 3 - CANDIDATE IN-PROGRESS RECOVERY COUNTDOWN =====
+
         updateJoinWindow();
-        const interval = setInterval(updateJoinWindow, 1000);
+        interval = window.setInterval(updateJoinWindow, 1000);
+        }, 0);
 
-        return () => clearInterval(interval);
-    }, [hrInterview?.scheduled_at, hrInterview?.status]);
+        return () => {
+            window.clearTimeout(initialTimer);
+            if (interval !== null) window.clearInterval(interval);
+        };
 
+    }, [hrInterview]);
+
+
+    // Keep sent-email confirmation across refreshes, but never render contact for MISSED.
+    const contactGraceDeadline = hrInterview?.scheduled_at
+        ? new Date(hrInterview.scheduled_at).getTime() + 5 * 60 * 1000
+        : 0;
+    const showContactCompany =
+        hrInterview?.status !== "MISSED" &&
+        hrInterviewPhase === "ended" &&
+        (shouldShowCandidateContactCompany(hrInterview, contactGraceDeadline) ||
+            Boolean(hrInterview?.contact_company_email_sent_at));
+
+    const handleContactCompanyEmail = async () => {
+        if (!hrInterview?.id || sendingContactCompanyEmail || contactCompanyEmailSent) {
+            return;
+        }
+
+        try {
+            setSendingContactCompanyEmail(true);
+            const response = await contactCompanyForHRInterview(hrInterview.id);
+
+            setContactCompanyEmailSent(true);
+            setHrInterview((previous) => ({
+                ...previous,
+                contact_company_email_sent_at:
+                    response?.contact_company_email_sent_at ||
+                    response?.sent_at ||
+                    new Date().toISOString(),
+            }));
+            setShowContactCompanyModal(false);
+            toast.success(
+                response?.message || "Email sent successfully. The company has been notified."
+            );
+        } catch (error) {
+            toast.error(
+                error?.response?.data?.detail ||
+                error?.response?.data?.message ||
+                "Unable to send the email. Please try again."
+            );
+        } finally {
+            setSendingContactCompanyEmail(false);
+        }
+    };
 
     // LiveKit meeting integration is intentionally not implemented in this task.
     // Keep the join-window UI honest instead of pretending to open a meeting.
@@ -949,13 +1340,16 @@ const handleJoinHRInterview = () => {
                     <CandidateDashboardSidebar />
                 </div>
 
-                <main className="flex min-w-0 flex-1 items-center justify-center">
+                <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                    <CandidateDashboardHeader />
 
-                    <p className="text-sm text-text-secondary">
-                        Loading application workspace...
-                    </p>
+                    <main className="flex min-w-0 flex-1 items-center justify-center">
+                        <p className="text-sm text-text-secondary">
+                            Loading application workspace...
+                        </p>
+                    </main>
 
-                </main>
+                </div>
 
             </div>
         );
@@ -974,9 +1368,11 @@ const handleJoinHRInterview = () => {
                     <CandidateDashboardSidebar />
                 </div>
 
-                <main className="flex min-w-0 flex-1 items-center justify-center px-4">
+                <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+                    <CandidateDashboardHeader />
 
-                    <div className="text-center">
+                    <main className="flex min-w-0 flex-1 items-center justify-center px-4">
+                        <div className="text-center">
 
                         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-surface">
 
@@ -1008,9 +1404,10 @@ const handleJoinHRInterview = () => {
 
                         </button>
 
-                    </div>
+                        </div>
+                    </main>
 
-                </main>
+                </div>
 
             </div>
         );
@@ -1020,6 +1417,37 @@ const handleJoinHRInterview = () => {
     const isRejected =
         effectiveApplicationStatus === "REJECTED";
 
+    const hrInterviewRatingItems = [
+        {
+            label: "Technical Skills",
+            value: hrInterview?.technical_skills_rating,
+        },
+        {
+            label: "Communication",
+            value: hrInterview?.communication_rating,
+        },
+        {
+            label: "Problem Solving",
+            value: hrInterview?.problem_solving_rating,
+        },
+    ];
+    const hrInterviewRatingValues = hrInterviewRatingItems.map(
+        ({ value }) => Number(value)
+    );
+    const hasCompleteHRInterviewRatings = hrInterviewRatingItems.every(
+        ({ value }) =>
+            value !== null &&
+            value !== undefined &&
+            Number.isFinite(Number(value)) &&
+            Number(value) >= 1 &&
+            Number(value) <= 10
+    );
+    const hrInterviewOverallScore = hasCompleteHRInterviewRatings
+        ? (
+            hrInterviewRatingValues.reduce((total, value) => total + value, 0) /
+            hrInterviewRatingValues.length
+        ).toFixed(1)
+        : null;
 
     return (
         <div className="flex h-screen overflow-hidden bg-background">
@@ -1047,53 +1475,36 @@ const handleJoinHRInterview = () => {
                     TOP HEADER
                 ================================================= */}
 
-                <header className="flex h-16 shrink-0 items-center justify-between border-b border-border bg-surface px-4 shadow-sm sm:px-6 lg:px-8">
-
-                    <button
-                        type="button"
-                        onClick={() =>
-                            navigate(
-                                "/candidate/applications"
-                            )
-                        }
-                        className="group flex items-center gap-2 text-sm font-semibold text-text-secondary transition hover:text-primary"
-                    >
-
-                        <ArrowLeft
-                            size={19}
-                            className="transition group-hover:-translate-x-0.5"
-                        />
-
-                        <span>
-                            Back to My Applications
-                        </span>
-
-                    </button>
-
-
-                    <div className="flex items-center gap-3">
-
-                        <span className="hidden text-xs text-text-secondary sm:block">
-                            Application #{application.id}
-                        </span>
-
+                <CandidateDashboardHeader
+                    subtitle={`Application #${application.id}`}
+                    leadingAction={
                         <button
                             type="button"
-                            className="rounded-lg p-2 text-text-secondary transition hover:bg-background hover:text-primary"
+                            onClick={() =>
+                                navigate("/candidate/applications")
+                            }
+                            aria-label="Back to My Applications"
+                            className="group flex shrink-0 items-center gap-2 text-sm font-semibold text-text-secondary transition hover:text-primary"
                         >
-                            <Bell size={18} />
+                            <ArrowLeft
+                                size={19}
+                                className="transition group-hover:-translate-x-0.5"
+                            />
+                            <span className="hidden lg:inline">
+                                Back to My Applications
+                            </span>
                         </button>
-
+                    }
+                    rightAccessory={
                         <button
                             type="button"
+                            aria-label="Help"
                             className="rounded-lg p-2 text-text-secondary transition hover:bg-background hover:text-primary"
                         >
                             <HelpCircle size={18} />
                         </button>
-
-                    </div>
-
-                </header>
+                    }
+                />
 
 
                 {/* =================================================
@@ -1145,18 +1556,20 @@ const handleJoinHRInterview = () => {
                                                 "Job Title"}
                                         </h1>
 
-                                        <span
-                                            className={`rounded-full px-3 py-1 text-[10px] font-bold ${
-                                                isRejected
-                                                    ? "bg-red-50 text-red-600"
-                                                    : "bg-primary/10 text-primary"
-                                            }`}
-                                        >
-                                            {statusLabels[
-                                                effectiveApplicationStatus
-                                            ] ||
-                                                effectiveApplicationStatus}
-                                        </span>
+                                        {!hrHiringDecision && (
+                                            <span
+                                                className={`rounded-full px-3 py-1 text-[10px] font-bold ${
+                                                    isRejected
+                                                        ? "bg-red-50 text-red-600"
+                                                        : "bg-primary/10 text-primary"
+                                                }`}
+                                            >
+                                                {statusLabels[
+                                                    effectiveApplicationStatus
+                                                ] ||
+                                                    effectiveApplicationStatus}
+                                            </span>
+                                        )}
 
                                     </div>
 
@@ -1245,19 +1658,97 @@ const handleJoinHRInterview = () => {
 
                                 </button>
 
-
-                                <button
-                                    type="button"
-                                    disabled
-                                    className="inline-flex cursor-not-allowed items-center justify-center rounded-lg bg-background px-4 py-2.5 text-xs font-semibold text-text-secondary opacity-70"
-                                >
-                                    Withdraw Application
-                                </button>
+                                {offerHasBeenSent && (
+                                    <>
+                                        <button
+                                            type="button"
+                                            onClick={() => setOfferViewerId(candidateOffer.id)}
+                                            className="inline-flex items-center justify-center gap-2 rounded-lg border border-primary/30 bg-primary/5 px-4 py-2.5 text-xs font-semibold text-primary transition hover:bg-primary/10"
+                                        >
+                                            <FileText size={15} />
+                                            View Offer Letter
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleDownloadOffer}
+                                            disabled={downloadingOffer}
+                                            className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-surface px-4 py-2.5 text-xs font-semibold text-text transition hover:border-primary hover:text-primary disabled:cursor-wait disabled:opacity-60"
+                                        >
+                                            <Download size={15} />
+                                            {downloadingOffer ? "Downloading..." : "Download PDF"}
+                                        </button>
+                                    </>
+                                )}
 
                             </div>
 
                         </section>
 
+                        {offerLoading && (
+                            <p className="text-xs text-text-secondary">
+                                Checking for a sent offer letter...
+                            </p>
+                        )}
+                        {offerError && (
+                            <div
+                                role="alert"
+                                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+                            >
+                                <span>{offerError}</span>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setOfferLoading(true);
+                                        setOfferRetryCount((count) => count + 1);
+                                    }}
+                                    className="font-semibold underline underline-offset-2"
+                                >
+                                    Retry
+                                </button>
+                            </div>
+                        )}
+
+                        {hrHiringDecision === "HIRED" && (
+                            <section
+                                role="status"
+                                className="rounded-2xl border border-emerald-300 bg-emerald-50 p-5 shadow-sm sm:p-6"
+                            >
+                                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                                    <div>
+                                        <h2 className="text-xl font-bold text-emerald-900">
+                                            Congratulations! You've been selected!
+                                        </h2>
+                                        <p className="mt-2 max-w-3xl text-sm leading-6 text-emerald-800">
+                                            {getOfferStatusMessage()}
+                                        </p>
+                                    </div>
+                                    <span className="w-fit shrink-0 rounded-full bg-emerald-700 px-3 py-1.5 text-xs font-bold tracking-wide text-white">
+                                        SELECTED
+                                    </span>
+                                </div>
+                            </section>
+                        )}
+
+                        {hrHiringDecision === "REJECTED" && (
+                            <section
+                                role="status"
+                                className="rounded-2xl border border-amber-300 bg-amber-50 p-5 shadow-sm sm:p-6"
+                            >
+                                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                                    <div>
+                                        <h2 className="text-xl font-bold text-amber-950">
+                                            Application Update
+                                        </h2>
+                                        <p className="mt-2 max-w-3xl text-sm leading-6 text-amber-900">
+                                            Thank you for taking the time to interview with us. Unfortunately, you have not been selected for this position. You can review your interview feedback for further insights.
+                                        </p>
+                                    </div>
+                                    <span className="w-fit shrink-0 rounded-full bg-amber-800 px-3 py-1.5 text-xs font-bold tracking-wide text-white">
+                                        NOT SELECTED
+                                    </span>
+                                </div>
+                            </section>
+                        )}
 
                         {/* =================================================
                             RECRUITMENT PROGRESS
@@ -3083,7 +3574,8 @@ const handleJoinHRInterview = () => {
                                             </section>
                                         )}
 
-                                        {!hrInterviewLoading && !hrInterviewError && ["SCHEDULED", "HR_NO_SHOW"].includes(hrInterview?.status)  && hrInterview?.report_status !== "SUBMITTED" && (
+                                        {/* ===== START: PART 3 - CANDIDATE IN-PROGRESS ACCESS SECTION ===== */}
+                                        {!hrInterviewLoading && !hrInterviewError && ["SCHEDULED", "IN_PROGRESS", "HR_NO_SHOW"].includes(hrInterview?.status)  && hrInterview?.report_status !== "SUBMITTED" && (
                                             <>
                                                 <section className="rounded-2xl border border-primary/20 bg-primary/5 p-5">
                                                     <div className="flex items-start gap-3">
@@ -3134,44 +3626,186 @@ const handleJoinHRInterview = () => {
                                                     </div>
                                                 </section>
 
-                                                <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-                                                    <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                                                        <div>
-                                                            <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-primary">
+                                                <section className="rounded-2xl border border-border bg-surface p-6 shadow-sm">
+                                                    <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+                                                        <div className="min-w-0 flex-1">
+                                                            <p className="text-xs font-bold uppercase tracking-[0.15em] text-primary">
                                                                 Interview Access
                                                             </p>
-                                                            <h3 className="mt-1 text-base font-bold text-text">
+                                                            <h3 className="mt-2 text-lg font-bold text-text">
                                                                 Ready for your HR interview?
                                                             </h3>
-                                                            <p className="mt-2 text-xs leading-5 text-text-secondary">
-                                                                The Join button becomes available 10 minutes before the scheduled start time.
+                                                            <p className="mt-2 text-sm leading-6 text-text-secondary">
+                                                                Join is available from the scheduled start time. You have a 5-minute grace period to enter the interview.
                                                             </p>
-                                                            {hrInterviewCountdown && (
-                                                                <p className="mt-3 text-sm font-semibold text-primary" aria-live="polite">
-                                                                    {hrInterviewCountdown}
-                                                                </p>
+
+                                                            {hrInterviewPhase === "waiting" && (
+                                                                <div className="mt-5 rounded-xl border border-border bg-surface p-4">
+                                                                    <p className="text-sm font-semibold leading-6 text-red-700" role="status">
+                                                                        Please wait. Your interview has not started yet. The 5-minute grace period begins at the scheduled time.
+                                                                    </p>
+                                                                    <p className="mt-2 text-base font-bold tabular-nums text-black" aria-live="polite">
+                                                                        {hrInterviewCountdown}
+                                                                    </p>
+                                                                </div>
                                                             )}
+
+                                                            {hrInterviewPhase === "grace" && (
+                                                                <div className="mt-5 rounded-xl border border-border bg-surface p-4">
+                                                                    <p className="text-sm font-bold leading-6 text-red-700" role="status">
+                                                                        Waiting for the company interviewer to join.
+                                                                    </p>
+                                                                    <p className="mt-2 text-base font-bold tabular-nums text-black" aria-live="polite">
+                                                                        {hrInterviewCountdown}
+                                                                    </p>
+
+                                                                     <p className="text-sm font-bold leading-5 text-red-700" role="status">
+                                                                        Please stay on this page. If the interviewer does not join within 5 minutes, interview access will close.
+                                                                    </p>
+                                                                </div>
+                                                            )}
+
+                                                            {hrInterviewPhase === "rejoin" && (
+                                                                <div className="mt-5 rounded-xl border border-primary/20 bg-primary/5 p-4">
+                                                                    <p className="text-sm font-bold leading-6 text-primary" role="status">
+                                                                        Both participants joined within the grace period. You can rejoin until the scheduled interview end.
+                                                                    </p>
+                                                                    <p className="mt-2 text-base font-bold tabular-nums text-text" aria-live="polite">
+                                                                        {hrInterviewCountdown}
+                                                                    </p>
+                                                                </div>
+                                                            )}
+
+                                                            {/* HR did not join within the grace period */}
+                                                            {hrInterview?.status === "HR_NO_SHOW" && (
+                                                                <div className="mt-5 rounded-xl border border-border bg-surface p-4">
+                                                                    <p className="text-sm font-bold leading-6 text-red-700" role="status">
+                                                                        Sorry, the company interviewer did not join within the 5-minute grace period.
+                                                                    </p>
+                                                                    <p className="mt-2 text-sm leading-6 text-text-secondary">
+                                                                        Please contact the company to arrange a new interview time.
+                                                                    </p>
+                                                                </div>
+                                                            )}
+
+                                                            {hrInterview?.status === "MISSED" && (
+                                                                <div className="mt-5 rounded-xl border border-border bg-surface p-4">
+                                                                    <p className="text-sm font-bold leading-6 text-red-700" role="status">
+                                                                        {hrInterview?.candidate_disconnect_grace_expired_at
+                                                                            ? "Your connection was not restored within five minutes. This interview is now marked MISSED."
+                                                                            : "You missed your HR interview because you did not join within the 5-minute grace period."}
+                                                                    </p>
+                                                                    <p className="mt-2 text-sm leading-6 text-text-secondary">
+                                                                        {hrInterview?.disconnect_message ||
+                                                                            "Please contact the company to arrange a new interview time."}
+                                                                    </p>
+                                                                </div>
+                                                            )}
+
+                                                            {/* Grace period ended, but backend status is not finalized yet */}
+                                                            {hrInterviewPhase === "ended" &&
+                                                                hrInterview?.status === "SCHEDULED" && (
+                                                                    <div className="mt-5 rounded-xl border border-border bg-surface p-4">
+                                                                        <p className="text-sm font-semibold leading-6 text-red-700" role="status">
+                                                                            The 5-minute grace period has ended. Interview access is now closed.
+                                                                        </p>
+                                                                    </div>
+                                                                )}
                                                         </div>
-                                                        <button
-                                                            type="button"
-                                                            onClick={handleJoinHRInterview}
-                                                            disabled={!hrInterviewJoinAvailable}
-                                                            className={`inline-flex shrink-0 items-center justify-center rounded-lg px-5 py-3 text-sm font-semibold transition ${
-                                                                hrInterviewJoinAvailable
-                                                                    ? "bg-primary text-white hover:opacity-90"
-                                                                    : "cursor-not-allowed bg-background text-text-secondary opacity-70"
-                                                            }`}
-                                                        >
-                                                            {hrInterview.candidate_last_joined_at
-                                                                ? "Rejoin Interview"
-                                                                : "Join Interview"}
-                                                        </button>
+
+                                                        {hrInterviewPhase !== "ended" && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={handleJoinHRInterview}
+                                                                disabled={!hrInterviewJoinAvailable}
+                                                                className={`inline-flex min-w-[170px] shrink-0 items-center justify-center rounded-lg px-6 py-3 text-sm font-semibold transition ${
+                                                                    hrInterviewJoinAvailable
+                                                                        ? "bg-primary text-white hover:opacity-90"
+                                                                        : "cursor-not-allowed bg-background text-text-secondary opacity-70"
+                                                                }`}
+                                                            >
+                                                                {(hrInterview?.candidate_last_joined_at || hrInterview?.candidate_joined_at)
+                                                                    ? "Rejoin Interview"
+                                                                    : "Join Interview"}
+                                                            </button>
+                                                        )}
+
+                                                        {showContactCompany && (
+                                                            <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
+                                                                {(contactCompanyEmailSent || hrInterview?.contact_company_email_sent_at) ? (
+                                                                    <p className="text-sm font-semibold text-green-700" role="status">
+                                                                        Company has been notified successfully.
+                                                                    </p>
+                                                                ) : (
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setShowContactCompanyModal(true)}
+                                                                        className="inline-flex min-w-[170px] items-center justify-center rounded-lg bg-primary px-6 py-3 text-sm font-semibold text-white transition hover:opacity-90"
+                                                                    >
+                                                                        Contact Company
+                                                                    </button>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </div>
-                                                    <p className="mt-4 rounded-lg border border-border bg-background p-3 text-xs leading-5 text-text-secondary">
-                                                    </p>
+
+                                                    {showContactCompanyModal && (
+                                                        <div
+                                                            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+                                                            onClick={() => {
+                                                                if (!sendingContactCompanyEmail) {
+                                                                    setShowContactCompanyModal(false);
+                                                                }
+                                                            }}
+                                                        >
+                                                            <div
+                                                                role="dialog"
+                                                                aria-modal="true"
+                                                                aria-labelledby="contact-company-modal-title"
+                                                                className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 shadow-2xl"
+                                                                onClick={(event) => event.stopPropagation()}
+                                                            >
+                                                                <h3 id="contact-company-modal-title" className="text-lg font-bold text-text">
+                                                                    Contact Company
+                                                                </h3>
+                                                                <p className="mt-2 text-sm leading-6 text-text-secondary">
+                                                                    {hrInterview?.company_disconnect_grace_expired_at
+                                                                        ? "The company did not reconnect within five minutes. Send an email asking them to contact you about the interview?"
+                                                                        : "Sorry that the interviewer did not join your scheduled HR interview. Send an email to the company requesting them to contact you and arrange a new interview time?"}
+                                                                </p>
+                                                                <div className="mt-4 rounded-xl border border-border bg-background p-4">
+                                                                    <p className="text-xs font-semibold uppercase tracking-wide text-text-secondary">
+                                                                        Email notification
+                                                                    </p>
+                                                                    <p className="mt-2 text-sm leading-6 text-text">
+                                                                        HireFlow will send the configured HR interview email to the company’s registered email address.
+                                                                    </p>
+                                                                </div>
+                                                                <div className="mt-6 flex justify-end gap-3">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setShowContactCompanyModal(false)}
+                                                                        disabled={sendingContactCompanyEmail}
+                                                                        className="rounded-lg border border-border px-4 py-2.5 text-sm font-semibold text-text-secondary hover:bg-background disabled:opacity-50"
+                                                                    >
+                                                                        Cancel
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={handleContactCompanyEmail}
+                                                                        disabled={sendingContactCompanyEmail || contactCompanyEmailSent || Boolean(hrInterview?.contact_company_email_sent_at)}
+                                                                        className="rounded-lg bg-primary px-5 py-2.5 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                                                                    >
+                                                                        {sendingContactCompanyEmail ? "Sending..." : "Send Email"}
+                                                                    </button>
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                    )}
                                                 </section>
                                             </>
                                         )}
+                                        {/* ===== END: PART 3 - CANDIDATE IN-PROGRESS ACCESS SECTION ===== */}
 
                                         {!hrInterviewLoading && !hrInterviewError && hrInterview?.status === "COMPLETED" && hrInterview?.report_status !== "SUBMITTED" && (
                                             <section className="flex min-h-[250px] flex-col items-center justify-center rounded-2xl border border-border bg-surface p-8 text-center shadow-sm">
@@ -3189,66 +3823,135 @@ const handleJoinHRInterview = () => {
 
                                         {!hrInterviewLoading && !hrInterviewError && hrInterview?.report_status === "SUBMITTED" && (
                                             <section className="space-y-5">
-                                                <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-                                                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                                                        <div>
-                                                            <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-primary">
-                                                                Company Evaluation
-                                                            </p>
-                                                            <h3 className="mt-1 text-lg font-bold text-text">
-                                                                HR Interview Report
-                                                            </h3>
-                                                        </div>
-                                                        {hrInterview.result && (
-                                                            <span className={`w-fit rounded-full px-3 py-1.5 text-xs font-bold ${
-                                                                hrInterview.result === "HIRED"
-                                                                    ? "bg-primary/10 text-primary"
-                                                                    : "bg-red-50 text-red-600"
-                                                            }`}>
-                                                                {formatValue(hrInterview.result)}
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                    {hrInterview.feedback && (
-                                                        <div className="mt-5 rounded-xl border border-border bg-background p-4">
-                                                            <h4 className="text-sm font-bold text-text">Feedback</h4>
-                                                            <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-text-secondary">
-                                                                {hrInterview.feedback}
-                                                            </p>
-                                                        </div>
-                                                    )}
-                                                </section>
-
-                                                <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-                                                    <h3 className="text-base font-bold text-text">
-                                                        Evaluation Ratings
+                                                <header className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+                                                    <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-primary">
+                                                        Company Evaluation
+                                                    </p>
+                                                    <h3 className="mt-1 text-xl font-bold text-text">
+                                                        HR Interview Report
                                                     </h3>
-                                                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-                                                        {[
-                                                            { label: "Technical Skills", value: hrInterview.technical_skills_rating },
-                                                            { label: "Communication", value: hrInterview.communication_rating },
-                                                            { label: "Problem Solving", value: hrInterview.problem_solving_rating },
-                                                        ].filter((rating) => rating.value !== null && rating.value !== undefined).map((rating) => (
-                                                            <div key={rating.label} className="rounded-xl border border-border bg-background p-4">
-                                                                <p className="text-xs font-medium text-text-secondary">
-                                                                    {rating.label}
-                                                                </p>
-                                                                <p className="mt-2 text-2xl font-black text-primary">
-                                                                    {rating.value}
-                                                                </p>
+                                                    <p className="mt-1 text-sm text-text-secondary">
+                                                        Your interview feedback and evaluation from the company.
+                                                    </p>
+                                                </header>
+
+                                                <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+                                                    <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+                                                        <div>
+                                                            <h4 className="text-base font-bold text-text">
+                                                                Overall Evaluation
+                                                            </h4>
+                                                            <p className="mt-1 text-sm text-text-secondary">
+                                                                Average of your three interview ratings.
+                                                            </p>
+                                                        </div>
+                                                        <div className="rounded-xl bg-primary/5 px-5 py-3 text-center">
+                                                            <p className="text-3xl font-black text-primary">
+                                                                {hrInterviewOverallScore ?? "—"}
+                                                                <span className="ml-1 text-sm font-semibold text-text-secondary">
+                                                                    / 10
+                                                                </span>
+                                                            </p>
+                                                            <p className="mt-1 text-[10px] font-bold uppercase tracking-wider text-text-secondary">
+                                                                Overall Score
+                                                            </p>
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="mt-5 grid gap-3 sm:grid-cols-3">
+                                                        {hrInterviewRatingItems.map(({ label, value }) => (
+                                                            <div
+                                                                key={label}
+                                                                className="rounded-xl border border-border bg-background p-4"
+                                                            >
+                                                                <div className="flex items-center justify-between gap-2">
+                                                                    <p className="text-sm font-semibold text-text">
+                                                                        {label}
+                                                                    </p>
+                                                                    <p className="text-lg font-bold text-primary">
+                                                                        {value ?? "—"}
+                                                                        <span className="ml-0.5 text-xs font-medium text-text-secondary">
+                                                                            / 10
+                                                                        </span>
+                                                                    </p>
+                                                                </div>
+                                                                {value !== null && value !== undefined && (
+                                                                    <div
+                                                                        className="mt-3 h-1.5 overflow-hidden rounded-full bg-border"
+                                                                        role="meter"
+                                                                        aria-label={`${label} rating`}
+                                                                        aria-valuemin="1"
+                                                                        aria-valuemax="10"
+                                                                        aria-valuenow={Number(value)}
+                                                                    >
+                                                                        <div
+                                                                            className="h-full rounded-full bg-primary"
+                                                                            style={{
+                                                                                width: `${(Number(value) / 10) * 100}%`,
+                                                                            }}
+                                                                        />
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         ))}
                                                     </div>
-                                                    {[
-                                                        hrInterview.technical_skills_rating,
-                                                        hrInterview.communication_rating,
-                                                        hrInterview.problem_solving_rating,
-                                                    ].every((value) => value === null || value === undefined) && (
-                                                        <p className="mt-3 text-sm text-text-secondary">
-                                                            No evaluation ratings were provided.
-                                                        </p>
-                                                    )}
                                                 </section>
+
+                                                <div className="grid gap-5 lg:grid-cols-2">
+                                                    <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+                                                        <h4 className="text-base font-bold text-text">
+                                                            Strengths
+                                                        </h4>
+                                                        <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-text-secondary">
+                                                            {hrInterview.strengths || "Not provided."}
+                                                        </p>
+                                                    </section>
+                                                    <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+                                                        <h4 className="text-base font-bold text-text">
+                                                            Areas for Improvement
+                                                        </h4>
+                                                        <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-text-secondary">
+                                                            {hrInterview.areas_for_improvement || "Not provided."}
+                                                        </p>
+                                                    </section>
+                                                </div>
+
+                                                <section className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+                                                    <h4 className="text-base font-bold text-text">
+                                                        Overall Feedback
+                                                    </h4>
+                                                    <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-text-secondary">
+                                                        {hrInterview.feedback || "No overall feedback was provided."}
+                                                    </p>
+                                                </section>
+
+                                                {["HIRED", "REJECTED"].includes(hrInterview.result) && (
+                                                <section className={`rounded-2xl border p-5 shadow-sm sm:p-6 ${
+                                                    hrInterview.result === "HIRED"
+                                                        ? "border-emerald-200 bg-emerald-50"
+                                                        : "border-amber-200 bg-amber-50"
+                                                }`}>
+                                                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                                        <div>
+                                                            <h4 className="text-base font-bold text-text">
+                                                                Hiring Decision
+                                                            </h4>
+                                                            <p className="mt-1 text-sm leading-6 text-text-secondary">
+                                                                The company's decision following your HR Interview.
+                                                            </p>
+                                                        </div>
+                                                        <span className={`w-fit rounded-full px-4 py-2 text-sm font-bold ${
+                                                            hrInterview.result === "HIRED"
+                                                                ? "bg-emerald-700 text-white"
+                                                                : "bg-amber-800 text-white"
+                                                        }`}>
+                                                            {hrInterview.result === "HIRED"
+                                                                ? "SELECTED"
+                                                                : "NOT SELECTED"}
+                                                        </span>
+                                                    </div>
+                                                </section>
+                                                )}
                                             </section>
                                         )}
 
@@ -3506,6 +4209,14 @@ const handleJoinHRInterview = () => {
                 </div>
 
             </main>
+
+            {offerViewerId && (
+                <CandidateOfferLetterViewer
+                    offerId={offerViewerId}
+                    applicationId={applicationId}
+                    onClose={() => setOfferViewerId(null)}
+                />
+            )}
 
         </div>
     );

@@ -44,6 +44,15 @@ export const publishJob = async (jobId) => {
   return response.data;
 };
 
+export const republishClosedJob = async (jobId) => {
+
+  const response = await api.patch(
+    `${JOBS_ENDPOINT}${jobId}/republish/`
+  );
+
+  return response.data;
+};
+
 
 export const closeJob = async (jobId) => {
 

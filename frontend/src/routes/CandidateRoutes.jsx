@@ -11,10 +11,14 @@ import CandidateSettings from "../pages/candidate/settings/CandidateSettings";
 import AIInterviewPage from "../pages/candidate/ai-interview/AIInterviewPage";
 import AIInterviewSession from "../pages/candidate/ai-interview/AIInterviewSession";
 import HRInterviewRoom from "../pages/shared/hr-interview/HRInterviewRoom";
+import { CandidateNotificationProvider } from "../components/candidate/notification/CandidateNotificationContext";
 
 function CandidateRoutes() {
   return (
-    <Route path="/candidate">
+    <Route
+      path="/candidate"
+      element={<CandidateNotificationProvider />}
+    >
 
       <Route
         path="profile-completion"
@@ -48,7 +52,7 @@ function CandidateRoutes() {
 
       <Route
           path="hr-interviews/:interviewId/room"
-          element={<HRInterviewRoom />}
+          element={<HRInterviewRoom showCandidateNotifications />}
       />
 
       <Route
@@ -60,6 +64,7 @@ function CandidateRoutes() {
         path="settings"
         element={<CandidateSettings />}
       />
+      {/* Verification is routed outside candidate providers in AppRoutes. */}
 
       <Route
         path="interviews/:interviewId"

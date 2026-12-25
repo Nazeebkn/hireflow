@@ -9,12 +9,14 @@ class NotificationRepository:
         notification_type,
         title,
         message,
+        action_url="",
     ):
         return Notification.objects.create(
             user=user,
             notification_type=notification_type,
             title=title,
             message=message,
+            action_url=action_url,
         )
 
     @staticmethod

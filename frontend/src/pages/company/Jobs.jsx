@@ -21,6 +21,10 @@ import {
 } from "../../services/company/jobService";
 
 import { getCompanyProfile } from "../../services/company/companyService";
+import {
+  getCompanySubscriptionAccess,
+  getCompanySubscriptionAccessMessage,
+} from "../../services/company/subscriptionService";
 
 import CompanyDashboardLayout from "../../components/company/dashboard/CompanyDashboardLayout";
 import JobStatsCards from "../../components/company/jobs/JobStatsCards";
@@ -36,6 +40,10 @@ function Jobs() {
 
   const [jobs, setJobs] = useState([]);
   const [companyProfile, setCompanyProfile] = useState(null);
+  const [subscriptionAccess, setSubscriptionAccess] = useState({
+    eligible: false,
+    status: "LOADING",
+  });
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -90,12 +98,35 @@ function Jobs() {
     }
   };
 
+  const fetchSubscriptionAccess = async () => {
+    try {
+      setSubscriptionAccess(await getCompanySubscriptionAccess());
+    } catch (subscriptionError) {
+      console.error(
+        "Unable to verify company subscription:",
+        subscriptionError
+      );
+      setSubscriptionAccess({
+        eligible: false,
+        status: "UNVERIFIED",
+      });
+    }
+  };
+
   useEffect(() => {
     fetchJobs();
     fetchCompanyProfile();
+    fetchSubscriptionAccess();
   }, []);
 
   const handleCreateJobClick = () => {
+    if (!subscriptionAccess.eligible) {
+      toast.error(
+        getCompanySubscriptionAccessMessage(subscriptionAccess)
+      );
+      return;
+    }
+
     setEditingJob(null);
     setIsFormModalOpen(true);
   };
@@ -121,6 +152,13 @@ function Jobs() {
   };
 
   const handlePublish = async (jobId) => {
+    if (!subscriptionAccess.eligible) {
+      toast.error(
+        getCompanySubscriptionAccessMessage(subscriptionAccess)
+      );
+      return;
+    }
+
     setPublishingJobId(jobId);
 
     try {
@@ -307,6 +345,15 @@ function Jobs() {
       companyProfile={companyProfile}
     >
       <div className="space-y-5">
+        {!subscriptionAccess.eligible &&
+          subscriptionAccess.status !== "LOADING" && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+            >
+              {getCompanySubscriptionAccessMessage(subscriptionAccess)}
+            </div>
+          )}
 
         {/* Page Header */}
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -329,7 +376,13 @@ function Jobs() {
           <button
             type="button"
             onClick={handleCreateJobClick}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-primary-hover hover:shadow-md"
+            disabled={!subscriptionAccess.eligible}
+            title={
+              !subscriptionAccess.eligible
+                ? getCompanySubscriptionAccessMessage(subscriptionAccess)
+                : undefined
+            }
+            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-white shadow-sm transition-all duration-200 hover:bg-primary-hover hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus size={18} />
             Create Job

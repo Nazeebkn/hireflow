@@ -39,6 +39,19 @@ class ResumeScreeningRepository:
         return application
 
     @staticmethod
+    def mark_screening_not_processed(application):
+        application.status = application.ApplicationStatus.APPLIED
+        application.resume_screening_error = None
+        application.save(
+            update_fields=[
+                "status",
+                "resume_screening_error",
+                "updated_at",
+            ]
+        )
+        return application
+
+    @staticmethod
     def get_screening_by_application(application):
         return AIResumeScreening.objects.filter(
             application=application

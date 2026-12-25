@@ -70,3 +70,28 @@ export const googleLogin = async (token) => {
 
   return response.data;
 };
+
+export const getAccountProfile = async () => {
+  const response = await api.get("/auth/profile/");
+  return response.data;
+};
+
+export const requestCandidateEmailChange = async (email) => {
+  const response = await api.post("/auth/candidate/email-change/", {
+    email,
+  });
+  return response.data;
+};
+
+export const confirmCandidateEmailChange = async (token) => {
+  const response = await api.post(
+    "/auth/candidate/email-change/verify/",
+    { token },
+  );
+  return response.data;
+};
+
+export const issueNotificationWebSocketTicket = async () => {
+  const response = await api.post("/auth/notifications/ws-ticket/");
+  return response.data;
+};

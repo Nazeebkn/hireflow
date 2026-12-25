@@ -4,6 +4,20 @@ from candidate_app.models import Notification
 class CompanyNotificationRepository:
 
     @staticmethod
+    def create_notification(
+        user,
+        notification_type,
+        title,
+        message,
+    ):
+        return Notification.objects.create(
+            user=user,
+            notification_type=notification_type,
+            title=title,
+            message=message,
+        )
+
+    @staticmethod
     def get_user_notifications(user):
         return Notification.objects.filter(
             user=user

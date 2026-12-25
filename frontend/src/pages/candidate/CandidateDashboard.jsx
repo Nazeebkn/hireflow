@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   ArrowRight,
   BriefcaseBusiness,
@@ -16,8 +17,11 @@ import CandidateWelcomeBanner from "../../components/candidate/dashboard/Candida
 import CandidateStatsCards from "../../components/candidate/dashboard/CandidateStatsCards";
 import CandidateProfileCard from "../../components/candidate/dashboard/CandidateProfileCard";
 import CandidateJobPreferenceCard from "../../components/candidate/dashboard/CandidateJobPreferenceCard";
+import { useCandidateProfile } from "../../components/candidate/profile/candidateProfileState";
 
 function CandidateDashboard() {
+  const navigate = useNavigate();
+  const { setCandidateProfile } = useCandidateProfile();
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -30,7 +34,9 @@ function CandidateDashboard() {
     try {
       const data = await getCandidateDashboard();
       setDashboard(data);
+      setCandidateProfile(data?.profile ?? null);
     } catch (fetchError) {
+      setCandidateProfile(null);
       const data = fetchError.response?.data;
 
       const message =
@@ -173,9 +179,7 @@ function CandidateDashboard() {
               {/* Browse Jobs */}
               <button
                 type="button"
-                onClick={() =>
-                  (window.location.href = "/candidate/jobs")
-                }
+                onClick={() => navigate("/candidate/jobs")}
                 className="group rounded-2xl border border-border bg-surface p-5 text-left transition hover:border-primary/30 hover:bg-primary/5"
               >
                 <div className="flex items-center justify-between">

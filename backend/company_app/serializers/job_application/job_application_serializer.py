@@ -177,6 +177,9 @@ class JobApplicationSerializer(serializers.ModelSerializer):
         ):
             return "PROCESSING"
 
+        if obj.status == JobApplication.ApplicationStatus.APPLIED:
+            return "NOT_PROCESSED"
+
         return "OTHER_ERROR"
 
     def get_ai_interview(self, obj):

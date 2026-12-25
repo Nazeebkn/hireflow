@@ -1,12 +1,13 @@
 
 import { useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import {
   LayoutDashboard,
   BriefcaseBusiness,
   Users,
   CalendarDays,
   CreditCard,
+  ChevronDown,
   Settings,
   LogOut,
   X,
@@ -44,9 +45,18 @@ const sidebarItems = [
   },
 ];
 
-function DashboardSidebar({ onNavigate }) {
+function DashboardSidebar({ onNavigate, mobile = false }) {
   const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [subscriptionOpen, setSubscriptionOpen] = useState(false);
+  const location = useLocation();
+  const subscriptionSubmenuActive = location.pathname.startsWith(
+    "/company/subscription/"
+  );
+  const subscriptionExpanded = subscriptionSubmenuActive || subscriptionOpen;
+  const subscriptionMenuId = mobile
+    ? "company-subscription-menu-mobile"
+    : "company-subscription-menu-desktop";
 
   const handleLogoutClick = () => {
     setShowLogoutModal(true);
@@ -85,6 +95,74 @@ function DashboardSidebar({ onNavigate }) {
         <nav className="flex-1 space-y-2 overflow-y-auto p-4">
           {sidebarItems.map((item) => {
             const Icon = item.icon;
+
+            if (item.label === "Subscription") {
+              return (
+                <div key={item.path} className="space-y-1">
+                  <div className="flex items-center">
+                    <NavLink
+                      to={item.path}
+                      end
+                      onClick={onNavigate}
+                      className={({ isActive }) =>
+                        `flex min-w-0 flex-1 items-center gap-3 rounded-l-xl px-4 py-3 transition ${
+                          isActive
+                            ? "bg-primary text-white"
+                            : "text-text-secondary hover:bg-background"
+                        }`
+                      }
+                    >
+                      <Icon aria-hidden="true" size={20} />
+                      <span className="font-medium">{item.label}</span>
+                    </NavLink>
+                    <button
+                      type="button"
+                      aria-label="Toggle Subscription navigation"
+                      aria-expanded={subscriptionExpanded}
+                      aria-controls={subscriptionMenuId}
+                      onClick={() =>
+                        setSubscriptionOpen((previous) => !previous)
+                      }
+                      className={`inline-flex h-12 items-center justify-center rounded-r-xl px-3 transition ${
+                        subscriptionSubmenuActive
+                          ? "bg-primary text-white"
+                          : "text-text-secondary hover:bg-background"
+                      }`}
+                    >
+                      <ChevronDown
+                        aria-hidden="true"
+                        className={`transition-transform ${
+                          subscriptionExpanded ? "rotate-180" : ""
+                        }`}
+                        size={17}
+                      />
+                    </button>
+                  </div>
+
+                  {subscriptionExpanded && (
+                    <div
+                      id={subscriptionMenuId}
+                      className="ml-5 space-y-1 border-l border-border py-1 pl-3"
+                    >
+                      <NavLink
+                        to="/company/subscription/history"
+                        end
+                        onClick={onNavigate}
+                        className={({ isActive }) =>
+                          `block rounded-lg px-3 py-2 text-sm transition ${
+                            isActive
+                              ? "bg-primary/10 font-semibold text-primary"
+                              : "text-text-secondary hover:bg-background hover:text-text"
+                          }`
+                        }
+                      >
+                        History
+                      </NavLink>
+                    </div>
+                  )}
+                </div>
+              );
+            }
 
             return (
               <NavLink
